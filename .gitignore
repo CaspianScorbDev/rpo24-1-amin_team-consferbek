@@ -5,7 +5,7 @@
 
 # Python
 __pycache__/
-*.pyc
+*.py[cod]
 venv/
 .venv/
 
@@ -20,7 +20,7 @@ build/
 *.safetensors
 *.pt
 chroma_db/
-data/raw/
+/data/
 
 # Системное и редакторы
 .DS_Store
