@@ -10,6 +10,7 @@ import type {
   NoteStyle,
   StructureResult,
 } from '@/types'
+import { restoreCheck, restoreNote } from '@/utils/history'
 import { withMarkdownTitle } from '@/utils/markdown'
 import { applyEdits, downloadText, safeFilename } from '@/utils/text'
 
@@ -292,21 +293,15 @@ export function loadDocument(document: DocumentDetail): void {
   if (document.kind === 'note') {
     workspace.text = document.source_text
     workspace.check = null
-    workspace.note = {
-      title: document.title,
-      markdown: document.result_text,
-      source_chars: document.source_text.length,
-      engine: document.engine?.startsWith('llm') ? 'llm' : 'local',
-      model: document.engine?.startsWith('llm:') ? document.engine.slice(4) : null,
-      elapsed_ms: 0,
-      warnings: [],
-    }
+    workspace.note = restoreNote(document)
+    workspace.noteSource = document.source_text
     workspace.accepted = new Set()
     workspace.activeTab = 'note'
     workspace.saved[workspace.activeTab] = document.id
   } else {
-    workspace.text = document.result_text || document.source_text
-    workspace.check = null
+    workspace.text = document.result_text
+    workspace.title = document.title
+    workspace.check = restoreCheck(document)
     workspace.note = null
     workspace.accepted = new Set()
     workspace.activeTab = 'edits'
@@ -342,7 +337,7 @@ export async function saveResult(): Promise<void> {
   try {
     const saved = await api.saveDocument({
       title,
-      source_text: workspace.text,
+      source_text: isNote ? workspace.noteSource : workspace.text,
       result_text: resultText,
       kind: isNote ? 'note' : 'check',
       engine,
