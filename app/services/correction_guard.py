@@ -15,12 +15,19 @@ NUMBERS = re.compile(r"[+−-]?\d+(?:[.,:/-]\d+)*(?:[ \t]*%)?")
 def valid_correction(
     original: str, candidate: str, depth: str, terms: list[str] | tuple[str, ...] = ()
 ) -> bool:
+    # Любой False отклоняет ответ LLM целиком. processor.py тогда отдаёт
+    # заранее подготовленный локальный результат с предупреждением.
+    # Валидатор проверяет ограничения; полной проверки смысла предложения здесь нет.
     if not candidate.strip():
         return False
+    # Отдельно сверяем технические фрагменты: нельзя добавлять, удалять,
+    # переставлять или исправлять ссылки, код, пути и другие распознанные значения.
     if [m.group() for m in TECHNICAL_RE.finditer(original)] != [
         m.group() for m in TECHNICAL_RE.finditer(candidate)
     ]:
         return False
+    # Одинаково маскируем исходник и кандидат, включая пользовательские термины
+    # и предполагаемые имена. Если исходного фрагмента больше нет — ответ отклонён.
     source = protect_text(original, terms, EDITABLE_WORDS)
     masked = source.mask_candidate(candidate)
     if masked is None:
@@ -29,8 +36,12 @@ def valid_correction(
     marker = rf"⟦{source.prefix}\d+⟧"
     before = re.sub(marker, "", source.masked)
     after = re.sub(marker, "", masked)
+    # Сравниваем последовательность чисел буквально: знак, десятичный разделитель
+    # и проценты тоже значимы. Так 10 не может превратиться в 100 или -10 в 10.
     if NUMBERS.findall(before) != NUMBERS.findall(after):
         return False
+    # При проверке орфографии/стиля сохраняем строки и отступы исходника;
+    # перестройка документа относится к отдельному этапу structure_text.
     if before.count("\n") != after.count("\n"):
         return False
     if [len(line) - len(line.lstrip(" \t")) for line in before.split("\n")] != [
@@ -59,6 +70,8 @@ def valid_correction(
     ]
     if negatives(baseline) != negatives(after):
         return False
+    # Когда число предложений совпало, сверяем числа и отрицания в каждом
+    # и отсекаем перестановки предложений, совпавших с другими частями исходника.
     source_sentences = re.split(r"(?<=[.!?])(?:[ \t]+|\n+)", baseline)
     candidate_sentences = re.split(r"(?<=[.!?])(?:[ \t]+|\n+)", after)
     if len(source_sentences) == len(candidate_sentences):
@@ -91,6 +104,8 @@ def valid_correction(
         return False
 
     if depth == "spelling":
+        # «Только орфография» допускает склейки слов и дефисы, но не редакторское
+        # сокращение текста, расстановку запятых и нормализацию повторных пробелов.
         if re.findall(r"[ \t]{2,}", before) != re.findall(r"[ \t]{2,}", after):
             return False
         # Допустимы орфографические пробелы и дефисы, но не новая пунктуация.
@@ -108,6 +123,8 @@ def valid_correction(
             # Вставленный дефис разрешён, но пробел после запятой — нет.
             if (not old.strip() or not new.strip()) and old != "-" and new != "-":
                 return False
+    # Сравниваем с локально исправленной версией: известная правка «малако → молоко»
+    # не должна отклоняться из-за того, что в коротком тексте заменены все слова.
     left_words = [w.lower() for w in WORD.findall(baseline)]
     right_words = [w.lower() for w in WORD.findall(after)]
     matcher = difflib.SequenceMatcher(
@@ -118,10 +135,14 @@ def valid_correction(
             continue
         old, new = "".join(left_words[a:b]), "".join(right_words[c:d])
         if depth != "style":
+            # В режимах орфографии и пунктуации разрешаем близкие написания,
+            # а свободные вставки, удаления и перефразирование отклоняем.
             if not old or not new:
                 return False
             if difflib.SequenceMatcher(None, old, new).ratio() < 0.65:
                 return False
+    # Общий порог сходства ограничивает масштаб переписывания. Даже прохождение
+    # порога 0.65 не доказывает отсутствие смысловой ошибки в результате модели.
     similarity = difflib.SequenceMatcher(
         None, baseline.lower(), after.lower(), autojunk=True
     ).ratio()

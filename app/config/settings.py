@@ -14,16 +14,20 @@ class ApplicationConfig(BaseModel):
 
 
 class OllamaConfig(BaseModel):
+    # Настройки HTTP-клиента. Значения можно переопределить в .env через
+    # OLLAMA__MODEL, OLLAMA__HOST, OLLAMA__PORT, OLLAMA__TIMEOUT и OLLAMA__ENABLED.
     model_config = ConfigDict(frozen=True)
 
-    model: str = "qwen3:8b"
+    model: str = "qwen3:8b"  # Точное имя тега из ollama list; не путь к файлу весов.
     host: str = "localhost"
     port: int = 11434
-    timeout: float = 300.0
-    enabled: bool = True
+    timeout: float = 300.0  # Таймаут сетевого запроса генерации в секундах.
+    enabled: bool = True  # False запрещает обращения к Ollama, оставляя локальные правила.
 
     @property
     def base_url(self) -> str:
+        # При обычном запуске это localhost:11434; Docker Compose задаёт
+        # host.docker.internal, чтобы контейнер мог обратиться к Ollama на хосте.
         return f"http://{self.host}:{self.port}"
 
 
@@ -34,6 +38,8 @@ class DatabaseConfig(BaseModel):
 
 
 class Settings(BaseSettings):
+    # Двойное подчёркивание разделяет вложенные настройки окружения:
+    # OLLAMA__MODEL становится settings.ollama.model.
     model_config = SettingsConfigDict(
         env_file=".env",
         env_nested_delimiter="__",

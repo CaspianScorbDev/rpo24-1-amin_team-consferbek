@@ -26,6 +26,8 @@ from app.services.ollama import OllamaError, ollama_service
 from app.services.structurer import local_structure, sanitize_markdown
 from app.services.text_protection import protect_text
 
+# Ограничения глубины проверки вставляются в пользовательский промпт.
+# Дополнительно они проверяются кодом: одной инструкции для LLM недостаточно.
 DEPTH_SCOPE = {
     "spelling": (
         "только орфографические ошибки и опечатки. "
@@ -41,6 +43,8 @@ DEPTH_SCOPE = {
     ),
 }
 
+# Требования к оформлению конспекта. Они относятся ко второму этапу,
+# а не к орфографическим исправлениям исходного текста.
 STYLE_SCOPE = {
     "academic": (
         "академический конспект: нейтральный учебный стиль, чёткие формулировки. "
@@ -56,11 +60,15 @@ STYLE_SCOPE = {
     ),
 }
 
+# Минимум/максимум объёма тела конспекта относительно исходника.
+# Это эвристика против обрезанных или чрезмерно длинных ответов, не проверка фактов.
 STYLE_MIN_RATIO = {"academic": 0.3, "summary": 0.18, "detailed": 0.42}
 # Модель оформляет черновик заголовками и списками, поэтому итог закономерно
-# длиннее исходника. Ограничение ловит только явную «воду» и галлюцинации.
+# длиннее исходника. Поэтому верхняя граница допускает запас на оформление.
 STYLE_MAX_RATIO = {"academic": 3.6, "summary": 3.0, "detailed": 4.2}
 
+# Системные сообщения задают две разные роли одной модели:
+# корректор сохраняет авторский текст, редактор оформляет его в конспект.
 SYSTEM_CORRECTOR = (
     "Ты — профессиональный корректор русского языка. "
     "Ты бережно относишься к авторскому тексту, не добавляешь комментарии "
@@ -75,6 +83,8 @@ SYSTEM_EDITOR = (
 
 
 def _check_prompt(text: str, depth: str) -> str:
+    # text уже содержит маски вместо кода, адресов и защищённых терминов.
+    # Весь набор требований отправляется как сообщение user, отдельно от system.
     return (
         f"Исправь в тексте {DEPTH_SCOPE[depth]}.\n\n"
         "Требования:\n"
@@ -94,12 +104,15 @@ def _check_prompt(text: str, depth: str) -> str:
 
 
 def _structure_prompt(text: str, style: str, title: str | None) -> str:
+    # Если заголовок задан, просим модель использовать его; иначе — придумать по тексту.
     title_rule = (
         f"Заголовок первого уровня должен быть: «{title}».\n"
         if title
         else "Придумай точный заголовок первого уровня по содержанию текста.\n"
     )
     if len(text) < 400:
+        # Для короткой записи просим список тезисов: требование нескольких
+        # больших разделов побуждало бы модель дополнять исходный материал.
         return (
             "Оформи короткую запись в Markdown.\n"
             f"{title_rule}Стиль: {STYLE_SCOPE[style]}.\n"
@@ -127,10 +140,13 @@ def _structure_prompt(text: str, style: str, title: str | None) -> str:
 def _valid_correction(
     original: str, corrected: str, depth: str, terms: list[str] | tuple[str, ...] = ()
 ) -> bool:
+    # Контроль правок вынесен в отдельный модуль, общий для всех глубин проверки.
     return valid_correction(original, corrected, depth, terms)
 
 
 def _valid_markdown(source: str, markdown: str, style: str) -> bool:
+    # Требуем заголовок H1, непустое тело и приемлемый объём. Эта проверка
+    # не устанавливает, верны ли факты и выводы сгенерированного конспекта.
     body = markdown.strip()
     heading, _, content = body.partition("\n")
     if not heading.startswith("# ") or not content.strip():
@@ -187,21 +203,28 @@ def _short_error(error: Exception) -> str:
 
 
 async def check_text(request: CheckRequest) -> CheckResponse:
+    # Первый этап: исходник → локальные правила → LLM → проверка ответа → правки.
     started = time.perf_counter()
     warnings: list[str] = []
     original = request.text
+    # Локальный результат готовим заранее: он даёт базовые исправления модели
+    # и используется как резерв при её недоступности или неподходящем ответе.
     baseline = local_correct(original, request.depth, request.protected_terms)
+    # Значения защищённых фрагментов остаются здесь; LLM получает только метки.
     protected = protect_text(baseline, request.protected_terms, EDITABLE_WORDS)
     corrected = ""
     engine = "local"
     model: str | None = None
 
+    # В local генерации нет. auto и llm оба допускают возврат к локальным правилам.
     if request.mode == "local":
         warnings.append("Выбран встроенный движок без языковой модели.")
     elif not (status := await ollama_service.status()).available:
         warnings.append(status.message)
     else:
         try:
+            # Запрос содержит роль корректора и конкретную задачу. Температура
+            # для стиля чуть выше; исправление опечаток требует меньшей вариативности.
             raw, model = await ollama_service.chat(
                 [
                     {"role": "system", "content": SYSTEM_CORRECTOR},
@@ -214,12 +237,17 @@ async def check_text(request: CheckRequest) -> CheckResponse:
                 num_predict=4096,
             )
             try:
+                # Убираем служебную обёртку, проверяем метки и возвращаем защищённые
+                # значения. Затем повторно применяем известные локальные правила.
                 candidate = protected.restore(sanitize_model_text(raw))
                 candidate = local_correct(
                     candidate, request.depth, request.protected_terms
                 )
             except ValueError:
+                # Потерянная, изменённая или продублированная метка отклоняет ответ.
                 candidate = ""
+            # engine=llm выставляется только после принятия результата валидатором.
+            # Успешный HTTP-запрос ещё не означает, что предложенные правки допустимы.
             if _valid_correction(
                 original, candidate, request.depth, request.protected_terms
             ):
@@ -237,6 +265,7 @@ async def check_text(request: CheckRequest) -> CheckResponse:
             )
 
     if not corrected:
+        # Единая точка fallback: режим local, недоступная модель или отказ проверки.
         corrected = baseline
         if request.depth == "style" and engine == "local":
             warnings.append(
@@ -244,6 +273,8 @@ async def check_text(request: CheckRequest) -> CheckResponse:
             )
         model = None
 
+    # Разницу строим с настоящим исходником после восстановления всех фрагментов.
+    # Позиции нужны интерфейсу для принятия и отклонения отдельных изменений.
     edits = build_edits(original, corrected)
     counts = _to_counts(edits)
     elapsed = int((time.perf_counter() - started) * 1000)
@@ -262,6 +293,8 @@ async def check_text(request: CheckRequest) -> CheckResponse:
 
 
 async def structure_text(request: StructureRequest) -> StructureResponse:
+    # Второй этап: оформление текста в Markdown. У него собственные engine,
+    # warnings и fallback: проверка и конспект могут использовать разные движки.
     started = time.perf_counter()
     warnings: list[str] = []
     source = request.text
@@ -276,6 +309,8 @@ async def structure_text(request: StructureRequest) -> StructureResponse:
         warnings.append(status.message)
     else:
         try:
+            # Та же модель получает другую системную роль и требования к стилю.
+            # Маскирование и protected_terms из /check на этом этапе не применяются.
             raw, model = await ollama_service.chat(
                 [
                     {"role": "system", "content": SYSTEM_EDITOR},
@@ -289,6 +324,7 @@ async def structure_text(request: StructureRequest) -> StructureResponse:
                 temperature=0.3,
                 num_predict=4096,
             )
+            # Сначала приводим оформление к Markdown, потом оцениваем его форму и объём.
             candidate_title, candidate = sanitize_markdown(raw, title)
             if _valid_markdown(source, candidate, request.style):
                 markdown = candidate
@@ -305,6 +341,7 @@ async def structure_text(request: StructureRequest) -> StructureResponse:
             )
 
     if not markdown:
+        # Даже без принятого ответа модели возвращаем локально оформленный конспект.
         local_title, markdown = local_structure(source, request.title)
         title = local_title
         model = None
@@ -322,6 +359,8 @@ async def structure_text(request: StructureRequest) -> StructureResponse:
 
 
 async def compose_text(request: ComposeRequest) -> ComposeResponse:
+    # /compose последовательно объединяет оба этапа. На оформление передаём
+    # именно исправленный текст, а не исходный черновик и не список правок.
     check = await check_text(
         CheckRequest(
             text=request.text,
