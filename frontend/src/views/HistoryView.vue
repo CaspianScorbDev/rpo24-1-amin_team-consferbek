@@ -15,6 +15,8 @@ const toast = useToast()
 const documents = ref<DocumentSummary[]>([])
 const loading = ref(true)
 const error = ref('')
+const total = ref(0)
+const loadingMore = ref(false)
 const query = ref('')
 const filter = ref<'all' | 'note' | 'check'>('all')
 const busyId = ref<number | null>(null)
@@ -38,11 +40,13 @@ const counts = computed(() => ({
 }))
 
 async function load(): Promise<void> {
+  if (loadingMore.value) return
   loading.value = true
   error.value = ''
   try {
     const result = await api.listDocuments(200)
     documents.value = result.items
+    total.value = result.total
   } catch (err) {
     error.value = errorMessage(err)
   } finally {
@@ -50,8 +54,22 @@ async function load(): Promise<void> {
   }
 }
 
+async function loadMore(): Promise<void> {
+  if (loading.value || loadingMore.value) return
+  loadingMore.value = true
+  try {
+    const result = await api.listDocuments(200, documents.value.length)
+    documents.value.push(...result.items)
+    total.value = result.total
+  } catch (err) {
+    toast.error('Не удалось загрузить документы', errorMessage(err))
+  } finally {
+    loadingMore.value = false
+  }
+}
+
 async function open(document: DocumentSummary): Promise<void> {
-  if (busyId.value) return
+  if (busyId.value || loadingMore.value) return
   busyId.value = document.id
   try {
     const detail: DocumentDetail = await api.getDocument(document.id)
@@ -66,11 +84,13 @@ async function open(document: DocumentSummary): Promise<void> {
 }
 
 async function remove(document: DocumentSummary): Promise<void> {
+  if (busyId.value || loadingMore.value) return
   if (!window.confirm(`Удалить «${document.title}»? Действие необратимо.`)) return
   busyId.value = document.id
   try {
     await api.deleteDocument(document.id)
     documents.value = documents.value.filter((doc) => doc.id !== document.id)
+    total.value -= 1
     toast.success('Удалено', `Документ «${document.title}» удалён из истории.`)
   } catch (err) {
     toast.error('Не удалось удалить', errorMessage(err))
@@ -91,7 +111,7 @@ onMounted(load)
         <p>Сохранённые конспекты и проверенные тексты. Всё хранится локально.</p>
       </div>
       <div class="head-actions">
-        <button type="button" class="btn btn--secondary" :disabled="loading" @click="load">
+        <button type="button" class="btn btn--secondary" :disabled="loading || loadingMore" @click="load">
           <span v-if="loading" class="spinner"></span>
           <AppIcon v-else name="refresh" :size="16" />
           Обновить
@@ -220,10 +240,26 @@ onMounted(load)
         </footer>
       </article>
     </div>
+    <div v-if="!loading && !error && documents.length < total" class="history-pagination">
+      <p>Загружено {{ documents.length }} из {{ total }}. Поиск и фильтры — по загруженным документам.</p>
+      <button type="button" class="btn btn--secondary" :disabled="loadingMore || Boolean(busyId)" @click="loadMore">
+        {{ loadingMore ? 'Загружаем…' : 'Загрузить ещё' }}
+      </button>
+    </div>
   </div>
 </template>
 
 <style scoped>
+.history-pagination {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+  margin-top: 20px;
+  font-size: 13px;
+  color: var(--muted);
+}
+
 .history {
   padding-top: 30px;
 }

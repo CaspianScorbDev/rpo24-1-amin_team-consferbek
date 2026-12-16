@@ -1,0 +1,19 @@
+services:
+  consferbek:
+    build: .
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:8000:8000"
+    environment:
+      APPLICATION__HOST: 0.0.0.0
+      APPLICATION__PORT: 8000
+      OLLAMA__HOST: host.docker.internal
+      OLLAMA__PORT: 11434
+      DATABASE__PATH: /app/data/consferbek.db
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    volumes:
+      - consferbek-data:/app/data
+
+volumes:
+  consferbek-data:

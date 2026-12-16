@@ -119,8 +119,8 @@ export const api = {
     return request<ComposeResult>('/compose', { method: 'POST', body: payload, signal })
   },
 
-  listDocuments(limit = 100, signal?: AbortSignal): Promise<DocumentList> {
-    return request<DocumentList>(`/documents?limit=${limit}`, { signal })
+  listDocuments(limit = 100, offset = 0, signal?: AbortSignal): Promise<DocumentList> {
+    return request<DocumentList>(`/documents?limit=${limit}&offset=${offset}`, { signal })
   },
 
   getDocument(id: number, signal?: AbortSignal): Promise<DocumentDetail> {

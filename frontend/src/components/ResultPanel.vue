@@ -284,7 +284,7 @@ function setTab(tab: 'edits' | 'note'): void {
                 <span v-for="item in typeStats" :key="item.key" class="type-chip" :class="`type-chip--${item.key}`">
                   {{ item.value }} · {{ item.label }}
                 </span>
-                <span v-if="!typeStats.length" class="chip chip--green">
+                <span v-if="!typeStats.length && !check.restored" class="chip chip--green">
                   <AppIcon name="check" :size="13" />
                   Чистый текст
                 </span>
@@ -315,7 +315,7 @@ function setTab(tab: 'edits' | 'note'): void {
             />
           </div>
 
-          <div v-else class="clean-state">
+          <div v-else-if="!check.restored" class="clean-state">
             <span class="clean-icon"><AppIcon name="check" :size="22" :stroke-width="2.2" /></span>
             <div>
               <strong>Ошибок не найдено</strong>

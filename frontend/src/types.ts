@@ -26,6 +26,7 @@ export interface EditCounts {
 }
 
 export interface CheckResult {
+  restored?: boolean
   engine: EngineName
   model: string | null
   elapsed_ms: number
