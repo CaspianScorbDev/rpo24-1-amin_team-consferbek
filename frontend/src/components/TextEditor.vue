@@ -2,9 +2,8 @@
 import { computed, ref } from 'vue'
 
 import AppIcon from '@/components/AppIcon.vue'
-import { useToast } from '@/composables/useToast'
+import { MAX_TEXT_LENGTH, draftIssue } from '@/utils/draft'
 import {
-  MAX_TEXT_LENGTH,
   clearWorkspace,
   loadDemo,
   runAll,
@@ -15,7 +14,31 @@ import {
 } from '@/stores/workspace'
 import { countWords, pluralRu } from '@/utils/text'
 
-const toast = useToast()
+const field = ref<HTMLTextAreaElement | null>(null)
+const fileError = ref('')
+const attempted = ref(false)
+const reading = ref(false)
+const locked = computed(() => workspace.busy || reading.value)
+const issue = computed(
+  () => fileError.value || (attempted.value || overLimit.value ? draftIssue(workspace.text) : ''),
+)
+
+function resetIssue() {
+  fileError.value = ''
+  attempted.value = false
+}
+
+function submit(action: () => Promise<void>) {
+  if (locked.value) return
+  fileError.value = ''
+  attempted.value = true
+  if (issue.value) {
+    field.value?.focus()
+    return
+  }
+  attempted.value = false
+  void action()
+}
 const fileInput = ref<HTMLInputElement | null>(null)
 const dragging = ref(false)
 
@@ -47,34 +70,35 @@ function openFilePicker(): void {
 }
 
 async function readFile(file: File): Promise<void> {
-  const lower = file.name.toLowerCase()
-  if (!/\.(txt|md|markdown|text)$/.test(lower) && !file.type.startsWith('text/')) {
-    toast.error(
-      'Формат не поддерживается',
-      'Загрузите текстовый файл .txt или .md — так черновик останется читаемым.',
-    )
+  if (locked.value) return
+  resetIssue()
+  if (file.size > 4 * MAX_TEXT_LENGTH + 3) {
+    fileError.value = 'Файл слишком большой. Разделите его на части до 10 000 знаков.'
     return
   }
-
+  if (!/\.(txt|md|markdown|text)$/i.test(file.name)) {
+    fileError.value = 'Формат файла не поддерживается. Выберите TXT или MD.'
+    return
+  }
+  reading.value = true
   try {
     const text = (await file.text()).replace(/\r\n?/g, '\n')
     if (!text.trim()) {
-      toast.error('Файл пустой', 'В выбранном файле нет текста.')
+      fileError.value = 'Файл пуст. Выберите другой файл или введите текст вручную.'
       return
     }
-    const length = Array.from(text).length
-    if (length > MAX_TEXT_LENGTH) {
-      toast.error(
-        'Файл слишком большой',
-        `Максимум — ${MAX_TEXT_LENGTH.toLocaleString('ru-RU')} знаков. Файл содержит ${length.toLocaleString('ru-RU')}.`,
-      )
+    const error = draftIssue(text)
+    if (error) {
+      fileError.value = error
       return
     }
+    if (workspace.text && !window.confirm('Заменить черновик содержимым файла?')) return
     setText(text)
     workspace.title = ''
-    toast.success('Файл загружен', `«${file.name}» — ${length.toLocaleString('ru-RU')} знаков.`)
   } catch {
-    toast.error('Не удалось прочитать файл', 'Попробуйте сохранить текст как .txt и повторить.')
+    fileError.value = 'Не удалось прочитать файл. Сохраните его как TXT и повторите загрузку.'
+  } finally {
+    reading.value = false
   }
 }
 
@@ -94,13 +118,16 @@ function onDrop(event: DragEvent): void {
 function clearText(): void {
   if (!workspace.text) return
   if (window.confirm('Очистить текст и результаты?')) {
+    resetIssue()
     clearWorkspace()
   }
 }
 
 function insertDemo(): void {
+  if (workspace.text && !window.confirm('Заменить черновик примером?')) return
+  resetIssue()
   loadDemo()
-  toast.info('Пример вставлен', 'Нажмите «Проверить и оформить», чтобы увидеть результат.')
+  field.value?.focus()
 }
 </script>
 
@@ -109,7 +136,7 @@ function insertDemo(): void {
     <input
       ref="fileInput"
       type="file"
-      class="visually-hidden"
+      hidden
       accept=".txt,.md,.markdown,text/plain,text/markdown"
       @change="onFileChange"
     />
@@ -118,25 +145,29 @@ function insertDemo(): void {
       <div class="head-title">
         <span class="head-icon"><AppIcon name="pen" :size="18" /></span>
         <div>
-          <h2>Ваш черновик</h2>
-          <p>Вставьте текст, загрузите файл или попробуйте пример</p>
+          <h2><label for="draft">Черновик</label></h2>
         </div>
       </div>
       <div class="head-tools">
-        <button type="button" class="btn btn--ghost btn--sm" @click="insertDemo">
+        <button type="button" class="btn btn--ghost btn--sm" :disabled="locked" @click="insertDemo">
           <AppIcon name="bulb" :size="15" />
-          <span>Пример</span>
+          <span>Вставить пример</span>
         </button>
-        <button type="button" class="btn btn--secondary btn--sm" @click="openFilePicker">
+        <button
+          type="button"
+          class="btn btn--secondary btn--sm"
+          :disabled="locked"
+          @click="openFilePicker"
+        >
           <AppIcon name="upload" :size="15" />
-          <span>Файл</span>
+          <span>Загрузить файл</span>
         </button>
         <button
           type="button"
           class="icon-btn"
           title="Очистить"
           aria-label="Очистить текст и результаты"
-          :disabled="!workspace.text"
+          :disabled="locked || !workspace.text"
           @click="clearText"
         >
           <AppIcon name="trash" :size="16" />
@@ -154,12 +185,15 @@ function insertDemo(): void {
       <textarea
         v-model="workspace.text"
         class="editor-area"
-        placeholder="Вставьте сюда конспект, черновик или заметки с лекции…
-
-Например:
-орфография — это раздел языкознания, который изучает правила написания слов. пунктуация изучает знаки препинания.Вместе они помогают тексту быть понятным."
+        id="draft"
+        ref="field"
+        placeholder="Напишите или вставьте текст лекции. Сюда также можно перетащить файл TXT или MD."
         spellcheck="false"
-        aria-label="Черновик текста"
+        :readonly="locked"
+        :aria-invalid="!!issue && !fileError"
+        :aria-describedby="issue ? 'draft-error draft-count' : 'draft-count'"
+        @input="resetIssue"
+        @keydown.ctrl.enter.prevent="submit(runAll)"
       ></textarea>
 
       <Transition name="fade">
@@ -171,13 +205,19 @@ function insertDemo(): void {
       </Transition>
     </div>
 
-    <div class="editor-meter">
+    <div v-if="issue" id="draft-error" class="issue" role="alert">
+      <AppIcon name="alert" :size="18" /> {{ issue }}
+    </div>
+    <div id="draft-count" class="editor-meter">
       <div class="meter-info">
         <span :class="{ 'is-over': overLimit }">
           {{ chars.toLocaleString('ru-RU') }} / {{ MAX_TEXT_LENGTH.toLocaleString('ru-RU') }} знаков
         </span>
         <span class="meter-dot"></span>
-        <span>{{ words.toLocaleString('ru-RU') }} {{ pluralRu(words, ['слово', 'слова', 'слов']) }}</span>
+        <span
+          >{{ words.toLocaleString('ru-RU') }}
+          {{ pluralRu(words, ['слово', 'слова', 'слов']) }}</span
+        >
       </div>
       <div class="meter-track" aria-hidden="true">
         <span
@@ -188,9 +228,9 @@ function insertDemo(): void {
       </div>
     </div>
 
-    <div class="editor-options">
+    <div class="mode">
       <div class="option-block">
-        <span class="field-label">Движок</span>
+        <span class="field-label">Режим обработки</span>
         <div class="segmented mode-segmented" role="group" aria-label="Движок обработки">
           <button
             v-for="option in modeOptions"
@@ -198,53 +238,61 @@ function insertDemo(): void {
             type="button"
             class="segment"
             :class="{ 'is-active': workspace.mode === option.value }"
+            :aria-pressed="workspace.mode === option.value"
+            :disabled="locked"
             @click="workspace.mode = option.value"
           >
             {{ option.label }}
           </button>
         </div>
       </div>
-
-      <label class="option-block">
-        <span class="field-label">Глубина проверки</span>
-        <select v-model="workspace.depth" class="select">
-          <option v-for="option in depthOptions" :key="option.value" :value="option.value">
-            {{ option.label }}
-          </option>
-        </select>
-      </label>
-
-      <label class="option-block">
-        <span class="field-label">Стиль конспекта</span>
-        <select v-model="workspace.style" class="select">
-          <option v-for="option in styleOptions" :key="option.value" :value="option.value">
-            {{ option.label }}
-          </option>
-        </select>
-      </label>
-
-      <label class="option-block option-block--wide">
-        <span class="field-label">Заголовок конспекта <span class="optional">— необязательно</span></span>
-        <input
-          v-model="workspace.title"
-          class="input"
-          type="text"
-          maxlength="120"
-          placeholder="Например: Орфография и пунктуация — конспект лекции"
-        />
-      </label>
     </div>
+    <details>
+      <summary>Параметры проверки и конспекта</summary>
+      <div class="editor-options">
+        <label class="option-block">
+          <span class="field-label">Глубина проверки</span>
+          <select v-model="workspace.depth" :disabled="locked" class="select">
+            <option v-for="option in depthOptions" :key="option.value" :value="option.value">
+              {{ option.label }}
+            </option>
+          </select>
+        </label>
 
+        <label class="option-block">
+          <span class="field-label">Стиль конспекта</span>
+          <select v-model="workspace.style" :disabled="locked" class="select">
+            <option v-for="option in styleOptions" :key="option.value" :value="option.value">
+              {{ option.label }}
+            </option>
+          </select>
+        </label>
+
+        <label class="option-block option-block--wide">
+          <span class="field-label"
+            >Заголовок конспекта <span class="optional">— необязательно</span></span
+          >
+          <input
+            v-model="workspace.title"
+            :disabled="locked"
+            class="input"
+            type="text"
+            maxlength="120"
+            placeholder="Например, «Пунктуация»"
+          />
+        </label>
+      </div>
+    </details>
     <div class="editor-actions">
       <button
         type="button"
         class="btn btn--primary btn--lg action-main"
-        :disabled="workspace.busy || overLimit || !workspace.text.trim()"
-        @click="runAll"
+        :disabled="locked"
+        @click="submit(runAll)"
       >
         <span v-if="workspace.busy" class="spinner"></span>
         <AppIcon v-else name="sparkles" :size="18" />
-        <span>Проверить и оформить</span>
+        <span>{{ workspace.busy ? 'Идёт обработка…' : 'Проверить и оформить' }}</span>
         <AppIcon v-if="!workspace.busy" name="arrowRight" :size="17" class="action-arrow" />
       </button>
 
@@ -252,8 +300,8 @@ function insertDemo(): void {
         <button
           type="button"
           class="btn btn--secondary"
-          :disabled="workspace.busy || overLimit || !workspace.text.trim()"
-          @click="runCheck"
+          :disabled="locked"
+          @click="submit(runCheck)"
         >
           <AppIcon name="check" :size="16" />
           <span>Только проверка</span>
@@ -261,18 +309,15 @@ function insertDemo(): void {
         <button
           type="button"
           class="btn btn--ghost"
-          :disabled="workspace.busy || overLimit || !workspace.text.trim()"
-          @click="runStructure"
+          :disabled="locked"
+          @click="submit(runStructure)"
         >
           <AppIcon name="document" :size="16" />
           <span>Только конспект</span>
         </button>
       </div>
 
-      <p class="action-hint">
-        <AppIcon name="shield" :size="14" />
-        Текст не покидает ваш компьютер. Авторизация не нужна.
-      </p>
+      <p class="action-hint">Ctrl + Enter запускает проверку и оформление</p>
     </div>
   </section>
 </template>
@@ -336,13 +381,12 @@ function insertDemo(): void {
 .editor-area {
   display: block;
   width: 100%;
-  min-height: 330px;
+  min-height: 210px;
   max-height: 58vh;
   padding: 15px 16px;
   border: 1px solid var(--border);
   border-radius: 14px;
-  background:
-    linear-gradient(180deg, rgba(248, 249, 253, 0.85), rgba(255, 255, 255, 0.96));
+  background: linear-gradient(180deg, rgba(248, 249, 253, 0.85), rgba(255, 255, 255, 0.96));
   color: var(--ink);
   font-size: 15px;
   line-height: 1.72;
@@ -452,7 +496,7 @@ function insertDemo(): void {
 
 .editor-options {
   display: grid;
-  grid-template-columns: minmax(0, 1.1fr) minmax(0, 1.3fr) minmax(0, 1fr);
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr));
   gap: 12px 14px;
   padding: 16px 22px 4px;
 }
@@ -581,12 +625,112 @@ function insertDemo(): void {
   }
 
   .editor-area {
-    min-height: 260px;
+    min-height: 184px;
     font-size: 14.5px;
   }
 
   .action-main {
     flex-basis: 100%;
+  }
+}
+.mode {
+  padding: 14px 22px 0;
+}
+details {
+  margin: 14px 22px 0;
+}
+summary {
+  cursor: pointer;
+  color: var(--brand-strong);
+  font-size: 14px;
+  font-weight: 600;
+}
+details .editor-options {
+  padding: 12px 0 0;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr));
+}
+.editor-head,
+.head-tools,
+.meter-info,
+.action-secondary {
+  flex-wrap: wrap;
+}
+.editor-head {
+  align-items: center;
+  gap: 10px;
+}
+.head-tools {
+  max-width: 100%;
+}
+.head-tools .btn {
+  padding-inline: 9px;
+}
+.editor-area::placeholder {
+  color: #576076;
+  opacity: 1;
+}
+.editor-area[aria-invalid='true'] {
+  border: 2px solid #ae283b;
+}
+.issue {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 12px 16px 0;
+  padding: 12px;
+  background: #fff0f2;
+  color: #951834;
+  font-size: 14px;
+  border-radius: 10px;
+}
+.issue svg {
+  flex: none;
+}
+.action-main,
+.action-secondary {
+  width: 100%;
+  flex: auto;
+}
+.action-arrow {
+  margin-left: 0;
+}
+.action-secondary .btn {
+  flex: 1 1 155px;
+}
+@media (max-width: 720px) {
+  .mode {
+    padding-inline: 16px;
+  }
+  details {
+    margin-inline: 16px;
+  }
+  .head-tools {
+    justify-content: flex-start;
+  }
+  .action-hint {
+    display: none;
+  }
+}
+@media (max-width: 420px) {
+  .head-tools .btn {
+    flex: 1;
+    padding-inline: 5px;
+  }
+  .action-main {
+    padding-inline: 8px;
+  }
+  .action-arrow {
+    display: none;
+  }
+  .editor-area {
+    font-size: 16px;
+  }
+  .editor-head {
+    align-items: flex-start;
+  }
+  .select {
+    font-size: 13px;
+    padding-left: 8px;
   }
 }
 </style>

@@ -22,7 +22,7 @@ const links = [
 </script>
 
 <template>
-  <header class="site-header">
+  <header class="site-header" @keydown.esc="menuOpen = false">
     <div class="container header-inner">
       <RouterLink to="/" class="brand" aria-label="КонсферБек — на главную">
         <span class="brand-mark" aria-hidden="true">
@@ -67,15 +67,15 @@ const links = [
 
       <div class="header-right">
         <ModelStatus class="header-status" />
-        <RouterLink to="/" class="btn btn--primary btn--sm header-cta">
+        <RouterLink v-if="route.path !== '/'" to="/" class="btn btn--primary btn--sm header-cta">
           <AppIcon name="wand" :size="16" />
-          <span>Новый конспект</span>
+          <span>К редактору</span>
         </RouterLink>
         <button
           class="icon-btn menu-toggle"
           type="button"
           :aria-expanded="menuOpen"
-          aria-label="Открыть меню"
+          :aria-label="menuOpen ? 'Закрыть меню' : 'Открыть меню'"
           @click="menuOpen = !menuOpen"
         >
           <AppIcon :name="menuOpen ? 'x' : 'menu'" :size="20" />

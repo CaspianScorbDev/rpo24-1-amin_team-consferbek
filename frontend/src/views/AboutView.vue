@@ -3,7 +3,7 @@ import { computed } from 'vue'
 
 import AppIcon from '@/components/AppIcon.vue'
 import { serviceStatus } from '@/stores/status'
-import { MAX_TEXT_LENGTH } from '@/stores/workspace'
+import { MAX_TEXT_LENGTH } from '@/utils/draft'
 
 const modelName = computed(() => serviceStatus.data?.model ?? 'qwen3:8b')
 
@@ -35,10 +35,26 @@ const capabilities = [
 ]
 
 const steps = [
-  { num: '01', title: 'Вставьте текст', text: 'До 10 000 знаков — вручную, из файла .txt/.md или перетаскиванием.' },
-  { num: '02', title: 'Проверьте правки', text: 'Каждое изменение можно принять или отклонить отдельно.' },
-  { num: '03', title: 'Соберите конспект', text: 'Выберите стиль и получите структуру с заголовками и списками.' },
-  { num: '04', title: 'Сохраните результат', text: 'Скопируйте результат или скачайте его в формате .md/.txt.' },
+  {
+    num: '01',
+    title: 'Вставьте текст',
+    text: 'До 10 000 знаков — вручную, из файла .txt/.md или перетаскиванием.',
+  },
+  {
+    num: '02',
+    title: 'Проверьте правки',
+    text: 'Каждое изменение можно принять или отклонить отдельно.',
+  },
+  {
+    num: '03',
+    title: 'Соберите конспект',
+    text: 'Выберите стиль и получите структуру с заголовками и списками.',
+  },
+  {
+    num: '04',
+    title: 'Сохраните результат',
+    text: 'Скопируйте результат или скачайте его в формате .md/.txt.',
+  },
 ]
 
 const specs = computed(() => [
@@ -57,9 +73,9 @@ const specs = computed(() => [
       <span class="eyebrow">О проекте</span>
       <h1>КонсферБек — аккуратный конспект из&nbsp;черновика</h1>
       <p class="about-lead">
-        Учебный full-stack проект для работы с русским текстом: проверка орфографии
-        и пунктуации, подтверждение правок и автоматическая сборка конспекта.
-        Сервис работает локально, без регистрации и без отправки данных в облако.
+        Учебный full-stack проект для работы с русским текстом: проверка орфографии и пунктуации,
+        подтверждение правок и автоматическая сборка конспекта. Сервис работает локально, без
+        регистрации и без отправки данных в облако.
       </p>
       <div class="about-badges">
         <span class="chip chip--brand">
@@ -122,8 +138,8 @@ const specs = computed(() => [
         <span class="privacy-icon"><AppIcon name="shield" :size="22" /></span>
         <h2>Данные остаются у вас</h2>
         <p>
-          Текст обрабатывается на вашем компьютере. Языковая модель запускается через
-          Ollama. Готовый результат можно скопировать или скачать на компьютер.
+          Текст обрабатывается на вашем компьютере. Языковая модель запускается через Ollama.
+          Готовый результат можно скопировать или скачать на компьютер.
         </p>
         <ul class="privacy-list">
           <li><AppIcon name="check" :size="14" /> Нет облачных запросов к тексту</li>
@@ -140,9 +156,9 @@ const specs = computed(() => [
           <div>
             <h3>Работает даже без языковой модели</h3>
             <p>
-              Если Ollama не запущена или модель ещё не загружена, сервер автоматически
-              переходит на встроенный движок. Функции проверки и структурирования
-              остаются доступными — просто без генеративного ИИ.
+              Если Ollama не запущена или модель ещё не загружена, сервер автоматически переходит на
+              встроенный движок. Функции проверки и структурирования остаются доступными — просто
+              без генеративного ИИ.
             </p>
           </div>
         </div>
@@ -242,10 +258,22 @@ const specs = computed(() => [
   margin-bottom: 11px;
 }
 
-.cap-icon--violet { background: var(--brand-soft); color: var(--brand-strong); }
-.cap-icon--teal { background: #e4f7f5; color: #0b7c78; }
-.cap-icon--amber { background: var(--amber-soft); color: var(--amber); }
-.cap-icon--green { background: var(--green-soft); color: var(--green); }
+.cap-icon--violet {
+  background: var(--brand-soft);
+  color: var(--brand-strong);
+}
+.cap-icon--teal {
+  background: #e4f7f5;
+  color: #0b7c78;
+}
+.cap-icon--amber {
+  background: var(--amber-soft);
+  color: var(--amber);
+}
+.cap-icon--green {
+  background: var(--green-soft);
+  color: var(--green);
+}
 
 .cap-card h3 {
   font-size: 14.5px;
@@ -411,8 +439,7 @@ const specs = computed(() => [
   border-radius: 18px;
   border: 1px solid var(--border);
   background:
-    radial-gradient(120% 160% at 100% 0%, rgba(123, 92, 245, 0.09), transparent 55%),
-    var(--surface);
+    radial-gradient(120% 160% at 100% 0%, rgba(123, 92, 245, 0.09), transparent 55%), var(--surface);
 }
 
 .fallback-copy {

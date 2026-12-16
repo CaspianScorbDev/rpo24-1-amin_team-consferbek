@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, nextTick, ref, watch } from 'vue'
 
 import AppIcon from '@/components/AppIcon.vue'
 import EditCard from '@/components/EditCard.vue'
@@ -13,6 +13,7 @@ import {
   currentText,
   downloadResult,
   rejectAllEdits,
+  retryJob,
   runStructure,
   toggleEdit,
   workspace,
@@ -22,6 +23,27 @@ import { formatElapsed, pluralRu } from '@/utils/text'
 const check = computed(() => workspace.check)
 const note = computed(() => workspace.note)
 const showPreview = ref(false)
+const panel = ref<HTMLElement | null>(null)
+const body = ref<HTMLElement | null>(null)
+
+watch(
+  () => workspace.busy,
+  async (busy) => {
+    await nextTick()
+    if (!panel.value) return
+    if (body.value) body.value.scrollTop = 0
+    if (
+      busy ||
+      (panel.value.contains(document.activeElement) &&
+        (workspace.failure || check.value || note.value))
+    ) {
+      panel.value.focus({ preventScroll: true })
+      if (window.matchMedia('(max-width: 980px)').matches) {
+        panel.value.scrollIntoView({ block: 'start' })
+      }
+    }
+  },
+)
 
 const activeTab = computed(() =>
   workspace.activeTab === 'note' && !note.value ? 'edits' : workspace.activeTab,
@@ -34,13 +56,8 @@ const noneAccepted = computed(() => acceptedCount.value === 0)
 
 const total = computed(() => check.value?.counts.total ?? 0)
 const totalLabel = computed(() => pluralRu(total.value, ['правка', 'правки', 'правок']))
-const acceptedLabel = computed(() =>
-  pluralRu(acceptedCount.value, ['принята', 'приняты', 'принято']),
-)
-
 const noteStale = computed(
-  () =>
-    Boolean(note.value && check.value) && currentText.value !== workspace.noteSource,
+  () => Boolean(note.value && check.value) && currentText.value !== workspace.noteSource,
 )
 
 const warnings = computed(() => {
@@ -61,16 +78,16 @@ const typeStats = computed(() => {
 })
 
 const processingSteps = computed(() => {
-  const structuring = workspace.stage.toLowerCase().includes('конспект')
+  const structuring = workspace.stage === 'Собираем конспект'
   const steps: Array<{ label: string; state: 'done' | 'active' | 'waiting' }> = []
-  if (!structuring || check.value) {
+  if (workspace.job !== 'structure') {
     steps.push({
-      label: 'Проверка орфографии и пунктуации',
+      label: 'Проверка текста',
       state: structuring ? 'done' : 'active',
     })
   }
-  if (structuring) {
-    steps.push({ label: 'Сборка структурированного конспекта', state: 'active' })
+  if (workspace.job !== 'check') {
+    steps.push({ label: 'Оформление конспекта', state: structuring ? 'active' : 'waiting' })
   }
   return steps
 })
@@ -91,23 +108,29 @@ function setTab(tab: 'edits' | 'note'): void {
 </script>
 
 <template>
-  <section class="card result-card">
+  <section ref="panel" class="card result-card" tabindex="-1" aria-labelledby="result-title">
     <header class="result-head">
       <div class="result-heading">
-        <span class="eyebrow">Результат обработки</span>
         <div class="heading-line">
-          <h2>
-            {{ activeTab === 'note' && note ? 'Готовый конспект' : check ? 'Проверка текста' : 'Здесь появится результат' }}
+          <h2 id="result-title" aria-live="polite">
+            {{
+              workspace.busy
+                ? 'Обработка'
+                : workspace.failure
+                  ? 'Ошибка обработки'
+                  : activeTab === 'note' && note
+                    ? 'Готовый конспект'
+                    : check
+                      ? 'Проверка текста'
+                      : 'Результат'
+            }}
           </h2>
           <span
             v-if="(check || note) && !workspace.busy"
             class="chip"
             :class="activeResult?.engine === 'llm' ? 'chip--brand' : 'chip--amber'"
           >
-            <AppIcon
-              :name="activeResult?.engine === 'llm' ? 'sparkles' : 'shield'"
-              :size="13"
-            />
+            <AppIcon :name="activeResult?.engine === 'llm' ? 'sparkles' : 'shield'" :size="13" />
             {{ engineLabel(activeResult) }}
           </span>
           <span v-if="(check || note) && !workspace.busy" class="chip chip--outline">
@@ -118,16 +141,24 @@ function setTab(tab: 'edits' | 'note'): void {
       </div>
 
       <div v-if="(check || note) && !workspace.busy" class="result-tools">
-        <button type="button" class="icon-btn" title="Скопировать результат" @click="copyResult">
-          <AppIcon name="copy" :size="16" />
+        <button type="button" class="btn btn--secondary btn--sm" @click="copyResult">
+          <AppIcon name="copy" :size="16" /> Скопировать
         </button>
-        <button type="button" class="icon-btn" title="Скачать результат" @click="downloadResult">
-          <AppIcon name="download" :size="16" />
+        <button type="button" class="btn btn--soft btn--sm" @click="downloadResult">
+          <AppIcon name="download" :size="16" /> Скачать {{ activeTab === 'note' ? 'MD' : 'TXT' }}
         </button>
       </div>
     </header>
 
-    <div class="result-body">
+    <div ref="body" class="result-body">
+      <div v-if="workspace.failure" class="failure" role="alert">
+        <h3>{{ workspace.failure.title }}</h3>
+        <p>{{ workspace.failure.message }}</p>
+        <p>Черновик сохранён в поле ввода. Повторите попытку или выберите режим «Без ИИ».</p>
+        <button type="button" class="btn btn--secondary" @click="retryJob">
+          Повторить попытку
+        </button>
+      </div>
       <!-- Обработка -->
       <div v-if="workspace.busy" class="processing">
         <div class="processing-orb">
@@ -135,20 +166,25 @@ function setTab(tab: 'edits' | 'note'): void {
           <span class="orb-ring orb-ring--two"></span>
           <span class="orb-core"><AppIcon name="sparkles" :size="26" /></span>
         </div>
-        <h3>{{ workspace.stage || 'Обрабатываем текст' }}</h3>
+        <h3 aria-live="polite">{{ workspace.stage || 'Обрабатываем текст' }}</h3>
         <p class="processing-note">
-          {{ workspace.elapsed }} с · первый запуск модели может занять несколько минут
+          {{ workspace.elapsed }} с
+          <span v-if="workspace.mode !== 'local'"
+            >· первый запуск модели может занять несколько минут</span
+          >
         </p>
 
         <div class="progress-track">
-          <span class="progress-fill" :style="{ width: `${workspace.progress}%` }"></span>
+          <span class="progress-fill"></span>
         </div>
 
         <ul class="processing-steps">
           <li v-for="step in processingSteps" :key="step.label" :class="`step-${step.state}`">
             <span class="step-icon">
               <AppIcon
-                :name="step.state === 'done' ? 'check' : step.state === 'active' ? 'refresh' : 'clock'"
+                :name="
+                  step.state === 'done' ? 'check' : step.state === 'active' ? 'refresh' : 'clock'
+                "
                 :size="14"
               />
             </span>
@@ -156,8 +192,16 @@ function setTab(tab: 'edits' | 'note'): void {
           </li>
         </ul>
 
-        <p v-if="workspace.mode === 'local' || (serviceStatus.data && !serviceStatus.data.ollama_available)" class="processing-hint">
-          Проверка встроенными правилами без языковой модели.
+        <p
+          v-if="
+            workspace.mode === 'local' ||
+            (workspace.mode === 'auto' &&
+              serviceStatus.data &&
+              !serviceStatus.data.ollama_available)
+          "
+          class="processing-hint"
+        >
+          Обработка встроенными правилами без языковой модели.
         </p>
         <p v-else class="processing-hint">
           Модель работает на вашем компьютере. Текст никуда не отправляется.
@@ -165,7 +209,7 @@ function setTab(tab: 'edits' | 'note'): void {
       </div>
 
       <!-- Пустое состояние -->
-      <div v-else-if="!check && !note" class="empty-state">
+      <div v-else-if="!check && !note && !workspace.failure" class="empty-state">
         <div class="empty-art" aria-hidden="true">
           <span class="art-orbit"></span>
           <span class="art-sheet art-sheet--back"></span>
@@ -182,47 +226,55 @@ function setTab(tab: 'edits' | 'note'): void {
           <span class="art-spark art-spark--two">✦</span>
         </div>
 
-        <h3>Два шага до чистого конспекта</h3>
+        <h3>{{ workspace.text.trim() ? 'Черновик добавлен' : 'От текста к конспекту' }}</h3>
         <p class="empty-lead">
-          Вставьте черновик слева и нажмите «Проверить и оформить». Сначала покажем каждую
-          правку, затем соберём структуру.
+          {{
+            workspace.text.trim()
+              ? 'Нажмите «Проверить и оформить», чтобы увидеть правки и готовый конспект.'
+              : 'Добавьте текст или вставьте пример. После обработки здесь появятся правки и конспект.'
+          }}
         </p>
 
         <ul class="empty-features">
           <li>
-            <span class="feature-icon feature-icon--violet"><AppIcon name="check" :size="15" /></span>
+            <span class="feature-icon feature-icon--violet"
+              ><AppIcon name="check" :size="15"
+            /></span>
             <div>
-              <strong>Правки с подтверждением</strong>
+              <strong>Выбор правок</strong>
               <span>Принимайте или отклоняйте каждое изменение</span>
             </div>
           </li>
           <li>
-            <span class="feature-icon feature-icon--teal"><AppIcon name="document" :size="15" /></span>
+            <span class="feature-icon feature-icon--teal"
+              ><AppIcon name="document" :size="15"
+            /></span>
             <div>
               <strong>Структура конспекта</strong>
               <span>Заголовки, списки и логические блоки</span>
             </div>
           </li>
           <li>
-            <span class="feature-icon feature-icon--amber"><AppIcon name="download" :size="15" /></span>
+            <span class="feature-icon feature-icon--amber"
+              ><AppIcon name="download" :size="15"
+            /></span>
             <div>
               <strong>Экспорт результата</strong>
-              <span>Скачивание в .md, .txt и копирование текста</span>
+              <span>Проверенный текст в TXT, конспект в Markdown</span>
             </div>
           </li>
         </ul>
       </div>
 
       <!-- Результат -->
-      <div v-else class="result-content">
-        <div v-if="check || note" class="tabs" role="tablist" aria-label="Результаты">
+      <div v-else-if="check || note" class="result-content">
+        <div v-if="check || note" class="tabs" role="group" aria-label="Результаты">
           <button
             v-if="check"
             type="button"
             class="tab"
             :class="{ 'is-active': activeTab === 'edits' }"
-            role="tab"
-            :aria-selected="activeTab === 'edits'"
+            :aria-pressed="activeTab === 'edits'"
             @click="setTab('edits')"
           >
             <AppIcon name="check" :size="15" />
@@ -234,8 +286,7 @@ function setTab(tab: 'edits' | 'note'): void {
             type="button"
             class="tab"
             :class="{ 'is-active': activeTab === 'note' }"
-            role="tab"
-            :aria-selected="activeTab === 'note'"
+            :aria-pressed="activeTab === 'note'"
             @click="setTab('note')"
           >
             <AppIcon name="document" :size="15" />
@@ -270,7 +321,12 @@ function setTab(tab: 'edits' | 'note'): void {
             <div class="summary-info">
               <p>{{ check.summary }}</p>
               <div class="summary-chips">
-                <span v-for="item in typeStats" :key="item.key" class="type-chip" :class="`type-chip--${item.key}`">
+                <span
+                  v-for="item in typeStats"
+                  :key="item.key"
+                  class="type-chip"
+                  :class="`type-chip--${item.key}`"
+                >
                   {{ item.value }} · {{ item.label }}
                 </span>
                 <span v-if="!typeStats.length" class="chip chip--green">
@@ -280,17 +336,27 @@ function setTab(tab: 'edits' | 'note'): void {
               </div>
             </div>
             <div v-if="check.counts.total" class="summary-actions">
-              <button type="button" class="btn btn--secondary btn--sm" :disabled="allAccepted" @click="acceptAllEdits">
+              <button
+                type="button"
+                class="btn btn--secondary btn--sm"
+                :disabled="allAccepted"
+                @click="acceptAllEdits"
+              >
                 Принять все
               </button>
-              <button type="button" class="btn btn--ghost btn--sm" :disabled="noneAccepted" @click="rejectAllEdits">
+              <button
+                type="button"
+                class="btn btn--ghost btn--sm"
+                :disabled="noneAccepted"
+                @click="rejectAllEdits"
+              >
                 Отклонить все
               </button>
             </div>
           </div>
 
           <p v-if="check.counts.total" class="bulk-note">
-            {{ acceptedCount }} из {{ total }} {{ acceptedLabel }} — выберите правки в списке ниже.
+            Принято правок — {{ acceptedCount }} из {{ total }}.
           </p>
 
           <div v-if="check.edits.length" class="edits-list">
@@ -319,10 +385,19 @@ function setTab(tab: 'edits' | 'note'): void {
                 <span>{{ Array.from(currentText).length.toLocaleString('ru-RU') }} знаков</span>
               </div>
               <div class="preview-actions">
-                <button type="button" class="icon-btn" title="Скопировать текст" @click="copyResult">
+                <button
+                  type="button"
+                  class="icon-btn"
+                  title="Скопировать текст"
+                  @click="copyResult"
+                >
                   <AppIcon name="copy" :size="15" />
                 </button>
-                <button type="button" class="btn btn--ghost btn--sm" @click="showPreview = !showPreview">
+                <button
+                  type="button"
+                  class="btn btn--ghost btn--sm"
+                  @click="showPreview = !showPreview"
+                >
                   {{ showPreview ? 'Скрыть' : 'Показать' }}
                 </button>
               </div>
@@ -610,10 +685,18 @@ function setTab(tab: 'edits' | 'note'): void {
   margin-bottom: 7px;
 }
 
-.art-line--80 { width: 80%; }
-.art-line--64 { width: 64%; }
-.art-line--72 { width: 72%; }
-.art-line--48 { width: 48%; }
+.art-line--80 {
+  width: 80%;
+}
+.art-line--64 {
+  width: 64%;
+}
+.art-line--72 {
+  width: 72%;
+}
+.art-line--48 {
+  width: 48%;
+}
 
 .art-check {
   position: absolute;
@@ -701,9 +784,18 @@ function setTab(tab: 'edits' | 'note'): void {
   flex: none;
 }
 
-.feature-icon--violet { background: var(--brand-soft); color: var(--brand-strong); }
-.feature-icon--teal { background: #e4f7f5; color: #0b7c78; }
-.feature-icon--amber { background: var(--amber-soft); color: var(--amber); }
+.feature-icon--violet {
+  background: var(--brand-soft);
+  color: var(--brand-strong);
+}
+.feature-icon--teal {
+  background: #e4f7f5;
+  color: #0b7c78;
+}
+.feature-icon--amber {
+  background: var(--amber-soft);
+  color: var(--amber);
+}
 
 .empty-features strong {
   display: block;
@@ -828,7 +920,7 @@ function setTab(tab: 'edits' | 'note'): void {
 
 .summary-info {
   flex: 1;
-  min-width: 160px;
+  min-width: min(160px, 100%);
 }
 
 .summary-info > p {
@@ -854,11 +946,26 @@ function setTab(tab: 'edits' | 'note'): void {
   color: var(--muted);
 }
 
-.type-chip--spelling { background: #f3ecff; color: #6b3bc4; }
-.type-chip--punctuation { background: #e8f3ff; color: #1d6db3; }
-.type-chip--spacing { background: #eaf7f2; color: #13795b; }
-.type-chip--case { background: #fff1e8; color: #ad5a16; }
-.type-chip--wording { background: #eef1f8; color: #505a75; }
+.type-chip--spelling {
+  background: #f3ecff;
+  color: #6b3bc4;
+}
+.type-chip--punctuation {
+  background: #e8f3ff;
+  color: #155590;
+}
+.type-chip--spacing {
+  background: #eaf7f2;
+  color: #09694e;
+}
+.type-chip--case {
+  background: #fff1e8;
+  color: #934608;
+}
+.type-chip--wording {
+  background: #eef1f8;
+  color: #505a75;
+}
 
 .summary-actions {
   display: flex;
@@ -991,7 +1098,7 @@ function setTab(tab: 'edits' | 'note'): void {
   .result-card {
     position: sticky;
     top: calc(var(--header-height, 72px) + 16px);
-    height: calc(100vh - var(--header-height, 72px) - 32px);
+    height: clamp(590px, 72vh, 690px);
     min-height: 560px;
   }
 }
@@ -1025,6 +1132,79 @@ function setTab(tab: 'edits' | 'note'): void {
   .stale-banner {
     flex-direction: column;
     align-items: flex-start;
+  }
+}
+.result-head,
+.result-tools,
+.tabs,
+.preview-head,
+.stale-banner,
+.summary-box {
+  flex-wrap: wrap;
+}
+.result-head {
+  align-items: center;
+  gap: 10px;
+}
+.result-tools {
+  max-width: 100%;
+}
+.result-body,
+.result-heading,
+.summary-info {
+  overflow-wrap: anywhere;
+  min-width: 0;
+}
+.progress-fill {
+  width: 40%;
+  animation: move 1.6s ease-in-out alternate infinite;
+}
+@keyframes move {
+  to {
+    transform: translateX(150%);
+  }
+}
+.failure {
+  color: #881a32;
+  background: #fff0f2;
+  border-radius: 14px;
+  padding: 18px;
+  margin: 18px;
+  display: grid;
+  justify-items: start;
+  gap: 12px;
+}
+.failure h3 {
+  font-size: 17px;
+}
+@media (max-width: 480px) {
+  .result-tools {
+    width: 100%;
+    flex-direction: column;
+    align-items: stretch;
+  }
+  .tabs .tab {
+    padding-inline: 7px;
+    gap: 5px;
+  }
+  .summary-actions {
+    flex-wrap: wrap;
+  }
+  .empty-state,
+  .processing {
+    padding: 26px 14px;
+  }
+}
+.result-card:focus {
+  outline: none;
+}
+.result-card:focus-visible {
+  box-shadow: 0 0 0 3px #4034be;
+}
+@media (min-width: 1101px) {
+  .result-card:has(.empty-state) {
+    height: auto;
+    min-height: 607px;
   }
 }
 </style>

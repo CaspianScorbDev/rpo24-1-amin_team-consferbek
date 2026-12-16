@@ -3,64 +3,37 @@ import { computed } from 'vue'
 
 import AppIcon from '@/components/AppIcon.vue'
 import MarkdownView from '@/components/MarkdownView.vue'
-import {
-  copyResult,
-  downloadResult,
-  noteMarkdown,
-  workspace,
-} from '@/stores/workspace'
-import { countWords, formatElapsed, pluralRu } from '@/utils/text'
+import { downloadResult, noteMarkdown, workspace } from '@/stores/workspace'
+import { countWords, pluralRu } from '@/utils/text'
 
 const title = computed({
   get: () => workspace.note?.title ?? '',
   set: (value: string) => {
-    if (workspace.note) workspace.note.title = value
+    if (workspace.note) workspace.note.title = value.replace(/[\r\n]+/g, ' ')
   },
 })
 
 const note = computed(() => workspace.note)
 const words = computed(() => countWords(noteMarkdown.value))
-const engineLabel = computed(() =>
-  note.value?.engine === 'llm'
-    ? note.value.model ?? 'Ollama'
-    : 'Встроенный движок',
-)
 </script>
 
 <template>
   <div v-if="note" class="note-view">
-    <div class="note-toolbar">
-      <div class="note-toolbar-left">
-        <span class="chip" :class="note.engine === 'llm' ? 'chip--brand' : 'chip--amber'">
-          <AppIcon :name="note.engine === 'llm' ? 'sparkles' : 'shield'" :size="13" />
-          {{ engineLabel }}
-        </span>
-        <span class="chip chip--outline">
-          <AppIcon name="clock" :size="13" />
-          {{ formatElapsed(note.elapsed_ms) }}
-        </span>
-      </div>
-      <div class="note-toolbar-right">
-        <button type="button" class="icon-btn" title="Скопировать Markdown" @click="copyResult">
-          <AppIcon name="copy" :size="16" />
-        </button>
-        <button type="button" class="icon-btn" title="Скачать .md" @click="downloadResult">
-          <AppIcon name="download" :size="16" />
-        </button>
-      </div>
-    </div>
-
     <div class="note-paper">
-      <span class="paper-label">Готовый конспект</span>
-      <input
+      <span class="paper-label">Название конспекта</span>
+      <textarea
         v-model="title"
         class="note-title"
-        type="text"
+        rows="3"
+        @keydown.enter.prevent
         maxlength="160"
         aria-label="Заголовок конспекта"
       />
       <div class="note-byline">
-        <span>{{ words.toLocaleString('ru-RU') }} {{ pluralRu(words, ['слово', 'слова', 'слов']) }}</span>
+        <span
+          >{{ words.toLocaleString('ru-RU') }}
+          {{ pluralRu(words, ['слово', 'слова', 'слов']) }}</span
+        >
         <span class="byline-dot"></span>
         <span>Источник: {{ note.source_chars.toLocaleString('ru-RU') }} знаков</span>
       </div>
@@ -86,22 +59,6 @@ const engineLabel = computed(() =>
   display: flex;
   flex-direction: column;
   gap: 12px;
-}
-
-.note-toolbar {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  flex-wrap: wrap;
-}
-
-.note-toolbar-left,
-.note-toolbar-right {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  flex-wrap: wrap;
 }
 
 .note-paper {
@@ -134,11 +91,15 @@ const engineLabel = computed(() =>
   font-weight: 700;
   letter-spacing: 0.14em;
   text-transform: uppercase;
-  color: #b0a894;
+  color: #6b5c44;
   margin-bottom: 8px;
 }
 
 .note-title {
+  field-sizing: content;
+  resize: vertical;
+  min-height: 1.6em;
+  overflow-wrap: anywhere;
   display: block;
   width: 100%;
   border: 1px solid transparent;
@@ -174,7 +135,7 @@ const engineLabel = computed(() =>
   flex-wrap: wrap;
   margin-top: 9px;
   font-size: 11.5px;
-  color: #9a917c;
+  color: #6b5c44;
 }
 
 .byline-dot {
@@ -221,5 +182,13 @@ const engineLabel = computed(() =>
     width: 100%;
     justify-content: flex-end;
   }
+}
+.note-paper {
+  overflow-wrap: anywhere;
+  min-width: 0;
+}
+.note-footer,
+.note-byline {
+  flex-wrap: wrap;
 }
 </style>

@@ -24,7 +24,10 @@ const typeClass = computed(() => `type-${props.edit.type}`)
 </script>
 
 <template>
-  <article class="edit-card" :class="[typeClass, { 'is-accepted': accepted, 'is-rejected': !accepted }]">
+  <article
+    class="edit-card"
+    :class="[typeClass, { 'is-accepted': accepted, 'is-rejected': !accepted }]"
+  >
     <button
       type="button"
       class="edit-toggle"
@@ -62,7 +65,8 @@ const typeClass = computed(() => `type-${props.edit.type}`)
         type="button"
         class="mini-btn mini-accept"
         :class="{ 'is-active': accepted }"
-        @click="emit('toggle', edit.id)"
+        :aria-pressed="accepted"
+        @click="!accepted && emit('toggle', edit.id)"
       >
         <AppIcon name="check" :size="14" />
         <span>Принять</span>
@@ -71,7 +75,8 @@ const typeClass = computed(() => `type-${props.edit.type}`)
         type="button"
         class="mini-btn mini-reject"
         :class="{ 'is-active': !accepted }"
-        @click="!accepted || emit('toggle', edit.id)"
+        :aria-pressed="!accepted"
+        @click="accepted && emit('toggle', edit.id)"
       >
         <AppIcon name="x" :size="14" />
         <span>Отклонить</span>
@@ -270,7 +275,7 @@ const typeClass = computed(() => `type-${props.edit.type}`)
   gap: 4px;
   padding: 4px 8px;
   border-radius: 7px;
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 600;
   color: var(--muted-2);
   border: 1px solid transparent;
@@ -305,11 +310,23 @@ const typeClass = computed(() => `type-${props.edit.type}`)
   .edit-actions {
     flex-direction: row;
     width: 100%;
-    padding-left: 34px;
+    padding-left: 0;
+    flex-wrap: wrap;
   }
 
   .edit-main {
     flex-basis: calc(100% - 46px);
   }
+}
+.edit-meta,
+.diff {
+  flex-wrap: wrap;
+}
+.diff-side {
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+.mini-btn {
+  min-height: 32px;
 }
 </style>

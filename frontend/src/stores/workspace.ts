@@ -2,17 +2,10 @@ import { computed, reactive, watch } from 'vue'
 
 import { api, errorMessage } from '@/api/client'
 import { useToast } from '@/composables/useToast'
-import type {
-  CheckDepth,
-  CheckResult,
-  EngineMode,
-  NoteStyle,
-  StructureResult,
-} from '@/types'
+import type { CheckDepth, CheckResult, EngineMode, NoteStyle, StructureResult } from '@/types'
+import { draftIssue } from '@/utils/draft'
 import { withMarkdownTitle } from '@/utils/markdown'
 import { applyEdits, downloadText, safeFilename } from '@/utils/text'
-
-export const MAX_TEXT_LENGTH = 10_000
 
 export const DEMO_TEXT = `Конспект по теме «Орфография и пунктуация»
 
@@ -27,6 +20,7 @@ export const DEMO_TEXT = `Конспект по теме «Орфография 
 export type ResultTab = 'edits' | 'note'
 
 type ProgressTimer = number | null
+type Job = 'all' | 'check' | 'structure'
 
 export const workspace = reactive({
   text: '',
@@ -39,8 +33,9 @@ export const workspace = reactive({
   accepted: new Set<number>(),
   activeTab: 'edits' as ResultTab,
   busy: false,
-  stage: '',
-  progress: 0,
+  stage: '' as '' | 'Проверяем текст' | 'Собираем конспект',
+  job: 'all' as Job,
+  failure: null as { title: string; message: string; retry: Job } | null,
   elapsed: 0,
   noteSource: '',
 })
@@ -63,7 +58,9 @@ export const currentText = computed(() => {
 export const hasResult = computed(() => Boolean(workspace.check || workspace.note))
 
 export const acceptedCount = computed(() =>
-  workspace.check ? workspace.check.edits.filter((edit) => workspace.accepted.has(edit.id)).length : 0,
+  workspace.check
+    ? workspace.check.edits.filter((edit) => workspace.accepted.has(edit.id)).length
+    : 0,
 )
 
 export const noteMarkdown = computed(() =>
@@ -81,39 +78,40 @@ function stopTimer(): void {
   }
 }
 
-function startProgress(stage: string): void {
+function startProgress(stage: typeof workspace.stage, job: Job): void {
   stopTimer()
   workspace.busy = true
   workspace.stage = stage
-  workspace.progress = 7
+  workspace.job = job
+  workspace.failure = null
   workspace.elapsed = 0
   timer = window.setInterval(() => {
     workspace.elapsed += 1
-    const step = workspace.progress < 55 ? 3 : workspace.progress < 80 ? 1.5 : 0.6
-    workspace.progress = Math.min(93, workspace.progress + step)
   }, 1000)
 }
 
-function setStage(stage: string): void {
+function setStage(stage: typeof workspace.stage): void {
   workspace.stage = stage
 }
 
 function stopProgress(): void {
   stopTimer()
-  workspace.progress = 100
   workspace.busy = false
 }
 
+function fail(title: string, error: unknown, retry: Job): void {
+  workspace.failure = { title, message: errorMessage(error), retry }
+}
+
+export function retryJob(): void {
+  const job = workspace.failure?.retry
+  if (job) void { check: runCheck, structure: runStructure, all: runAll }[job]()
+}
+
 function ensureText(): boolean {
-  if (!workspace.text.trim()) {
-    toast().error('Нет текста', 'Вставьте черновик или загрузите текстовый файл.')
-    return false
-  }
-  if (Array.from(workspace.text).length > MAX_TEXT_LENGTH) {
-    toast().error(
-      'Текст слишком длинный',
-      `Максимум — ${MAX_TEXT_LENGTH.toLocaleString('ru-RU')} знаков, сейчас ${Array.from(workspace.text).length.toLocaleString('ru-RU')}.`,
-    )
+  const issue = draftIssue(workspace.text)
+  if (issue) {
+    toast().error('Проверьте черновик', issue)
     return false
   }
   return true
@@ -122,7 +120,7 @@ function ensureText(): boolean {
 export async function runCheck(): Promise<void> {
   if (workspace.busy || !ensureText()) return
   const request = revision
-  startProgress('Проверяем орфографию, пунктуацию и пробелы')
+  startProgress('Проверяем текст', 'check')
   try {
     const result = await api.check({
       text: workspace.text,
@@ -134,17 +132,9 @@ export async function runCheck(): Promise<void> {
     workspace.note = null
     workspace.accepted = new Set(result.edits.map((edit) => edit.id))
     workspace.activeTab = 'edits'
-    if (result.counts.total === 0) {
-      toast().success('Ошибок не найдено', 'Текст выглядит аккуратно — можно оформлять конспект.')
-    } else {
-      toast().success(
-        'Проверка завершена',
-        `Найдено правок: ${result.counts.total}. Примите или отклоните каждую.`,
-      )
-    }
   } catch (error) {
     if (request !== revision) return
-    toast().error('Не удалось проверить текст', errorMessage(error))
+    fail('Не удалось проверить текст', error, workspace.job)
   } finally {
     if (request === revision) stopProgress()
   }
@@ -154,7 +144,7 @@ export async function runStructure(): Promise<void> {
   if (workspace.busy || !ensureText()) return
   const request = revision
   const source = workspace.check ? currentText.value : workspace.text
-  startProgress('Собираем структурированный конспект')
+  startProgress('Собираем конспект', 'structure')
   try {
     const result = await api.structure({
       text: source,
@@ -166,10 +156,9 @@ export async function runStructure(): Promise<void> {
     workspace.noteSource = source
     workspace.note = result
     workspace.activeTab = 'note'
-    toast().success('Конспект готов', `«${result.title}» — проверьте и скачайте результат.`)
   } catch (error) {
     if (request !== revision) return
-    toast().error('Не удалось собрать конспект', errorMessage(error))
+    fail('Не удалось собрать конспект', error, 'structure')
   } finally {
     if (request === revision) stopProgress()
   }
@@ -178,7 +167,7 @@ export async function runStructure(): Promise<void> {
 export async function runAll(): Promise<void> {
   if (workspace.busy || !ensureText()) return
   const request = revision
-  startProgress('Проверяем орфографию и пунктуацию')
+  startProgress('Проверяем текст', 'all')
 
   let check: CheckResult
   try {
@@ -189,7 +178,7 @@ export async function runAll(): Promise<void> {
     })
   } catch (error) {
     if (request !== revision) return
-    toast().error('Не удалось проверить текст', errorMessage(error))
+    fail('Не удалось проверить текст', error, workspace.job)
     stopProgress()
     return
   }
@@ -199,8 +188,7 @@ export async function runAll(): Promise<void> {
   workspace.note = null
   workspace.accepted = new Set(check.edits.map((edit) => edit.id))
   workspace.activeTab = 'edits'
-  workspace.progress = Math.max(workspace.progress, 50)
-  setStage('Собираем структурированный конспект')
+  setStage('Собираем конспект')
 
   try {
     const corrected = applyEdits(check.original, check.edits, workspace.accepted)
@@ -213,18 +201,9 @@ export async function runAll(): Promise<void> {
     if (request !== revision) return
     workspace.noteSource = corrected
     workspace.note = note
-    toast().success(
-      'Готово: проверка и конспект',
-      check.counts.total
-        ? `Найдено правок: ${check.counts.total}. Проверьте их и при необходимости обновите конспект.`
-        : 'Ошибок не найдено — конспект уже собран.',
-    )
   } catch (error) {
     if (request !== revision) return
-    toast().error(
-      'Конспект не собрался',
-      `${errorMessage(error)} Проверка при этом сохранена в результате.`,
-    )
+    fail('Правки готовы, но конспект не собран', error, 'structure')
   } finally {
     if (request === revision) stopProgress()
   }
@@ -261,6 +240,7 @@ export function clearWorkspace(): void {
 
 export function resetResults(): void {
   revision++
+  workspace.failure = null
   stopProgress()
   workspace.noteSource = ''
   workspace.check = null
@@ -277,11 +257,7 @@ export function setText(text: string): void {
 export function downloadResult(): void {
   if (workspace.activeTab === 'note' && workspace.note) {
     const title = workspace.note.title || 'Конспект'
-    downloadText(
-      safeFilename(title, 'md'),
-      noteMarkdown.value,
-      'text/markdown;charset=utf-8',
-    )
+    downloadText(safeFilename(title, 'md'), noteMarkdown.value, 'text/markdown;charset=utf-8')
     toast().success('Файл скачан', `${safeFilename(title, 'md')}`)
     return
   }
@@ -295,7 +271,8 @@ export function downloadResult(): void {
 }
 
 export async function copyResult(): Promise<void> {
-  const text = workspace.activeTab === 'note' ? noteMarkdown.value : workspace.check ? currentText.value : ''
+  const text =
+    workspace.activeTab === 'note' ? noteMarkdown.value : workspace.check ? currentText.value : ''
   if (!text) {
     toast().info('Пока нечего копировать', 'Сначала обработайте текст.')
     return
