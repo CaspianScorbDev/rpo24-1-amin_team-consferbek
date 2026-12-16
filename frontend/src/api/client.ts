@@ -2,11 +2,8 @@ import type {
   CheckResult,
   CheckDepth,
   ComposeResult,
-  DocumentDetail,
-  DocumentList,
   EngineMode,
   NoteStyle,
-  SaveDocumentPayload,
   ServiceStatus,
   StructureResult,
 } from '@/types'
@@ -117,22 +114,6 @@ export const api = {
     signal?: AbortSignal,
   ): Promise<ComposeResult> {
     return request<ComposeResult>('/compose', { method: 'POST', body: payload, signal })
-  },
-
-  listDocuments(limit = 100, offset = 0, signal?: AbortSignal): Promise<DocumentList> {
-    return request<DocumentList>(`/documents?limit=${limit}&offset=${offset}`, { signal })
-  },
-
-  getDocument(id: number, signal?: AbortSignal): Promise<DocumentDetail> {
-    return request<DocumentDetail>(`/documents/${id}`, { signal })
-  },
-
-  saveDocument(payload: SaveDocumentPayload, signal?: AbortSignal): Promise<DocumentDetail> {
-    return request<DocumentDetail>('/documents', { method: 'POST', body: payload, signal })
-  },
-
-  deleteDocument(id: number, signal?: AbortSignal): Promise<void> {
-    return request<void>(`/documents/${id}`, { method: 'DELETE', signal })
   },
 }
 

@@ -7,8 +7,6 @@ import {
   copyResult,
   downloadResult,
   noteMarkdown,
-  saveResult,
-  savedId,
   workspace,
 } from '@/stores/workspace'
 import { countWords, formatElapsed, pluralRu } from '@/utils/text'
@@ -41,10 +39,6 @@ const engineLabel = computed(() =>
           <AppIcon name="clock" :size="13" />
           {{ formatElapsed(note.elapsed_ms) }}
         </span>
-        <span v-if="savedId" class="chip chip--green">
-          <AppIcon name="check" :size="13" />
-          Сохранено
-        </span>
       </div>
       <div class="note-toolbar-right">
         <button type="button" class="icon-btn" title="Скопировать Markdown" @click="copyResult">
@@ -52,15 +46,6 @@ const engineLabel = computed(() =>
         </button>
         <button type="button" class="icon-btn" title="Скачать .md" @click="downloadResult">
           <AppIcon name="download" :size="16" />
-        </button>
-        <button
-          type="button"
-          class="btn btn--secondary btn--sm"
-          :disabled="workspace.saving || Boolean(savedId)"
-          @click="saveResult"
-        >
-          <AppIcon name="save" :size="15" />
-          <span>{{ savedId ? 'В истории' : 'Сохранить' }}</span>
         </button>
       </div>
     </div>
@@ -86,7 +71,7 @@ const engineLabel = computed(() =>
     <div class="note-footer">
       <p>
         <AppIcon name="info" :size="14" />
-        Заголовок можно изменить — он сохранится вместе с конспектом.
+        Заголовок можно изменить — он попадёт в скачанный Markdown.
       </p>
       <button type="button" class="btn btn--soft btn--sm" @click="downloadResult">
         <AppIcon name="download" :size="15" />
