@@ -4,6 +4,8 @@
 
 Для быстрого старта подходит режим **«Без ИИ»**. Для проверки с языковой моделью установите Ollama и скачайте Qwen3 8B.
 
+Инструкции установки: [Windows](#первый-запуск-на-windows), [Linux](#первый-запуск-на-linux), [macOS](#первый-запуск-на-macos). Также доступен [запуск через Docker](#настройки-и-docker).
+
 ## Первый запуск на Windows
 
 Понадобятся [Git](https://git-scm.com/install/windows), [uv](https://docs.astral.sh/uv/getting-started/installation/) и [Node.js](https://nodejs.org/en/download) с npm. Рекомендуем Node.js 24.12 или новее. Также подходит ветка 22 начиная с 22.18. Python 3.14 установит uv.
@@ -55,7 +57,97 @@ npm.cmd run dev
 
 Откройте [редактор](http://127.0.0.1:5173/). Если Vite указал другой порт, используйте адрес из терминала. Оба окна должны оставаться открытыми. Для остановки нажмите `Ctrl+C` в каждом окне.
 
-### 4. Проверьте работу без модели
+## Первый запуск на Linux
+
+Понадобятся Git, curl, uv и Node.js 24 с npm. Команды установки системных пакетов ниже предназначены для Ubuntu/Debian; в других дистрибутивах установите Git и curl через свой пакетный менеджер.
+
+```bash
+sudo apt update
+sudo apt install -y git curl ca-certificates
+```
+
+Установите [uv](https://docs.astral.sh/uv/getting-started/installation/) и [nvm](https://github.com/nvm-sh/nvm#installing-and-updating) для управления версиями Node.js. Если инструмент уже установлен, пропустите его установку.
+
+```bash
+curl -LsSf https://astral.sh/uv/install.sh | sh
+curl -o- https://raw.githubusercontent.com/nvm-sh/nvm/v0.42.0/install.sh | bash
+```
+
+Откройте новое окно терминала, затем установите Node.js 24 и проверьте инструменты:
+
+```bash
+nvm install 24
+git --version
+uv --version
+node --version
+npm --version
+```
+
+Если nvm уже установлен с другой версией Node.js по умолчанию, в каждом новом терминале проекта выполняйте `nvm use 24`. Далее перейдите к [запуску API и сайта на Linux/macOS](#запуск-api-и-сайта-на-linuxmacos).
+
+## Первый запуск на macOS
+
+Установите [Homebrew](https://brew.sh/), если его ещё нет. После установки выполните предложенные Homebrew команды добавления `brew` в PATH и откройте новое окно приложения «Терминал».
+
+Установите Git, uv и Node.js 24 с npm:
+
+```bash
+brew install git uv node@24
+```
+
+Homebrew не добавляет `node@24` в PATH автоматически. Для стандартной оболочки macOS (zsh) добавьте строку в `~/.zprofile`:
+
+```bash
+echo 'export PATH="$(brew --prefix node@24)/bin:$PATH"' >> ~/.zprofile
+```
+
+Если эта строка уже есть, повторно добавлять её не нужно. Для Bash используйте `~/.bash_profile` вместо `~/.zprofile`. Откройте новое окно терминала и проверьте версии:
+
+```bash
+git --version
+uv --version
+node --version
+npm --version
+```
+
+Далее выполните общие команды запуска ниже. Python 3.14 установит uv; отдельно устанавливать Python через Homebrew не требуется.
+
+## Запуск API и сайта на Linux/macOS
+
+### 1. Скачайте проект
+
+```bash
+mkdir -p "$HOME/Documents"
+cd "$HOME/Documents"
+git clone https://github.com/CaspianScorbDev/rpo24-1-amin_team-consferbek.git consfer
+```
+
+Если проект уже скачан, пропустите клонирование. В дальнейших командах замените путь, если ваша папка проекта находится в другом месте.
+
+### 2. Запустите API в первом терминале
+
+```bash
+cd "$HOME/Documents/consfer"
+uv python install 3.14
+uv sync --locked
+uv run uvicorn app.main:app --host 127.0.0.1 --port 8000 --reload
+```
+
+Оставьте терминал открытым. Проверьте [API](http://127.0.0.1:8000/api/v1/health): в ответе должно быть `"status": "ok"`. Документация API доступна по адресу [127.0.0.1:8000/docs](http://127.0.0.1:8000/docs).
+
+### 3. Запустите сайт во втором терминале
+
+```bash
+cd "$HOME/Documents/consfer/frontend"
+npm ci
+npm run dev
+```
+
+Откройте [редактор](http://127.0.0.1:5173/). Если Vite выбрал другой порт, используйте адрес из терминала. Для работы сайта оба терминала должны оставаться открытыми; остановка — `Ctrl+C` в каждом.
+
+## Проверка работы без модели
+
+Шаги одинаковы для Windows, Linux и macOS.
 
 1. Сохраните пример ниже в файл `lecture.txt` в кодировке UTF-8.
 2. Нажмите **«Файл»**, выберите файл, затем **«Без ИИ» → «Проверить и оформить»**.
@@ -77,7 +169,25 @@ npm.cmd run dev
 
 ## Подключение Qwen3 через Ollama
 
-Скачайте [Ollama для Windows](https://ollama.com/download/windows), запустите приложение и откройте новое окно PowerShell. Модель [qwen3:8b](https://ollama.com/library/qwen3:8b) занимает около 5,2 ГБ на диске.
+Модель [qwen3:8b](https://ollama.com/library/qwen3:8b) занимает около 5,2 ГБ на диске. Выберите способ установки Ollama для своей системы:
+
+- **Windows:** скачайте [Ollama для Windows](https://ollama.com/download/windows), запустите приложение и откройте новое окно PowerShell.
+- **macOS:** скачайте [Ollama для macOS](https://ollama.com/download/mac), перенесите приложение в «Программы» и запустите его. Либо установите через Homebrew и запустите фоновый сервис:
+
+  ```bash
+  brew install ollama
+  brew services start ollama
+  ```
+
+- **Linux:** установите Ollama по [официальной инструкции](https://docs.ollama.com/linux):
+
+  ```bash
+  curl -fsSL https://ollama.com/install.sh | sh
+  ```
+
+  На системе с systemd проверьте сервис командой `systemctl status ollama`; при необходимости запустите его: `sudo systemctl start ollama`. Если systemd нет, запустите `ollama serve` в отдельном терминале и оставьте его открытым.
+
+После установки выполните в новом терминале (на Windows — в PowerShell):
 
 ```powershell
 ollama pull qwen3:8b
@@ -99,11 +209,21 @@ $result.check | Format-List engine,model,corrected,elapsed_ms,warnings
 $result.structure | Format-List engine,model,markdown,elapsed_ms,warnings
 ```
 
+На Linux/macOS тот же запрос можно выполнить через curl при запущенном API:
+
+```bash
+curl -fsS http://127.0.0.1:8000/api/v1/compose \
+  -H 'Content-Type: application/json' \
+  -d '{"text":"Тестирование помогает найти ашыбки в программе.","mode":"llm","title":"Тестирование"}'
+```
+
 Проверка и оформление могут использовать разные движки. Для каждого этапа `engine = llm` и `model = qwen3:8b` подтверждают, что сервис использовал ответ Qwen3. Если `engine = local`, обработку выполнили встроенные правила. Причину смотрите в `warnings`. В режимах «Авто» и «Qwen3» сервис может перейти на встроенные правила, если модель недоступна или её ответ не прошёл проверку. «Без ИИ» не вызывает модель для обработки текста.
 
 ## Повторный запуск
 
-Откройте Ollama, если хотите использовать модель. Запустите команды в двух отдельных окнах PowerShell.
+Запустите Ollama, если хотите использовать модель: приложение на Windows/macOS, сервис или `ollama serve` на Linux, либо `brew services start ollama` для установки через Homebrew. Затем откройте два терминала.
+
+### Windows (PowerShell)
 
 **Окно 1 — API**
 
@@ -119,7 +239,23 @@ Set-Location "$HOME\Documents\consfer\frontend"
 npm.cmd run dev
 ```
 
-Откройте [сайт](http://127.0.0.1:5173/). После обновления зависимостей повторите `uv sync --locked` в корне и `npm.cmd ci` в папке `frontend`.
+### Linux/macOS
+
+**Терминал 1 — API**
+
+```bash
+cd "$HOME/Documents/consfer"
+uv run uvicorn app.main:app --host 127.0.0.1 --port 8000 --reload
+```
+
+**Терминал 2 — сайт**
+
+```bash
+cd "$HOME/Documents/consfer/frontend"
+npm run dev
+```
+
+Откройте [сайт](http://127.0.0.1:5173/). После обновления зависимостей повторите `uv sync --locked` в корне и `npm ci` в папке `frontend` (в PowerShell — `npm.cmd ci`).
 
 ## API и устройство проекта
 
@@ -150,6 +286,8 @@ npm.cmd run dev
 | Симптом | Что проверить |
 |---|---|
 | PowerShell не находит команду | Откройте новое окно после установки. Проверьте версии инструментов. Для npm используйте `npm.cmd`. |
+| Linux/macOS не находит `uv`, `nvm` или `node` | Откройте новый терминал после установки. Для uv проверьте, что `~/.local/bin` есть в PATH; для nvm — что загружен `nvm.sh`. Для Homebrew `node@24` проверьте строку PATH из инструкции выше. |
+| Linux: Ollama не отвечает | На systemd проверьте `systemctl status ollama`; иначе оставьте открытым терминал с `ollama serve`. |
 | «Сервер офлайн» | Проверьте первое окно и откройте `/api/v1/health` на порту 8000. |
 | Сайт не открывается на порту 8000 | В режиме разработки интерфейс открывается на порту 5173. |
 | Модель не найдена | Запустите Ollama, выполните `ollama list` и проверьте точное имя `qwen3:8b`. |
@@ -159,11 +297,23 @@ npm.cmd run dev
 
 Выполните из корня проекта после установки зависимостей. Тесты используют временную базу и не требуют загруженной модели.
 
+**Windows (PowerShell)**
+
 ```powershell
 uv run python -m unittest discover -s tests -v
 Set-Location frontend
 npm.cmd test
 npm.cmd run build
+```
+
+**Linux/macOS**
+
+```bash
+uv run python -m unittest discover -s tests -v
+cd frontend
+npm test
+npm run lint:check
+npm run build
 ```
 
 После сборки перезапустите FastAPI из корня проекта. Он сможет отдавать готовый интерфейс из `frontend/dist` на [порту 8000](http://127.0.0.1:8000/) без отдельного процесса Vite.
@@ -173,6 +323,11 @@ npm.cmd run build
 Пример всех настроек находится в [.env.example](.env.example). Для обычного запуска скопируйте его в `.env`. В Docker настройки задаются секцией `environment` файла `docker-compose.yml`; корневой `.env` в образ не копируется.
 
 Для запуска собранного интерфейса и API одной командой нужен Docker с Compose:
+
+- На Windows/macOS установите и запустите [Docker Desktop](https://www.docker.com/products/docker-desktop/).
+- На Linux установите [Docker Engine](https://docs.docker.com/engine/install/) и [плагин Compose](https://docs.docker.com/compose/install/linux/). Проверьте доступ к Docker командой `docker info`.
+
+Из корня проекта выполните:
 
 ```sh
 docker compose up --build
