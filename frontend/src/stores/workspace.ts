@@ -31,6 +31,7 @@ type ProgressTimer = number | null
 export const workspace = reactive({
   text: '',
   title: '',
+  terms: '',
   mode: 'auto' as EngineMode,
   depth: 'punctuation' as CheckDepth,
   style: 'academic' as NoteStyle,
@@ -54,6 +55,9 @@ export const activeResult = computed(() =>
 
 // При смене черновика не применяем ответы на предыдущий запрос.
 watch(() => workspace.text, resetResults, { flush: 'sync' })
+watch(() => workspace.terms, resetResults, { flush: 'sync' })
+
+const protectedTerms = computed(() => workspace.terms.split(/[,;\n]/).map(term => term.trim()).filter(Boolean))
 
 export const currentText = computed(() => {
   if (!workspace.check) return workspace.text
@@ -105,6 +109,10 @@ function stopProgress(): void {
 }
 
 function ensureText(): boolean {
+  if (protectedTerms.value.length > 100 || protectedTerms.value.some(term => Array.from(term).length > 80)) {
+    toast().error('Слишком большой словарь', 'Укажите до 100 терминов, каждый не длиннее 80 знаков.')
+    return false
+  }
   if (!workspace.text.trim()) {
     toast().error('Нет текста', 'Вставьте черновик или загрузите текстовый файл.')
     return false
@@ -128,6 +136,7 @@ export async function runCheck(): Promise<void> {
       text: workspace.text,
       mode: workspace.mode,
       depth: workspace.depth,
+      protected_terms: protectedTerms.value,
     })
     if (request !== revision) return
     workspace.check = result
@@ -135,7 +144,7 @@ export async function runCheck(): Promise<void> {
     workspace.accepted = new Set(result.edits.map((edit) => edit.id))
     workspace.activeTab = 'edits'
     if (result.counts.total === 0) {
-      toast().success('Ошибок не найдено', 'Текст выглядит аккуратно — можно оформлять конспект.')
+      toast().info('Правок не предложено', 'Проверьте текст самостоятельно — можно оформить конспект.')
     } else {
       toast().success(
         'Проверка завершена',
@@ -186,6 +195,7 @@ export async function runAll(): Promise<void> {
       text: workspace.text,
       mode: workspace.mode,
       depth: workspace.depth,
+      protected_terms: protectedTerms.value,
     })
   } catch (error) {
     if (request !== revision) return
@@ -217,7 +227,7 @@ export async function runAll(): Promise<void> {
       'Готово: проверка и конспект',
       check.counts.total
         ? `Найдено правок: ${check.counts.total}. Проверьте их и при необходимости обновите конспект.`
-        : 'Ошибок не найдено — конспект уже собран.',
+        : 'Правок не предложено — конспект уже собран.',
     )
   } catch (error) {
     if (request !== revision) return
