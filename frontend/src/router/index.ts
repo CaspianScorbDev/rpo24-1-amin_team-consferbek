@@ -10,12 +10,6 @@ const router = createRouter({
       meta: { title: 'КонсферБек — проверка и конспект' },
     },
     {
-      path: '/history',
-      name: 'history',
-      component: () => import('@/views/HistoryView.vue'),
-      meta: { title: 'История документов — КонсферБек' },
-    },
-    {
       path: '/about',
       name: 'about',
       component: () => import('@/views/AboutView.vue'),

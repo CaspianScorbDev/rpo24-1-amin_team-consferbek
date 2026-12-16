@@ -9,13 +9,11 @@ import {
   acceptAllEdits,
   acceptedCount,
   activeResult,
-  savedId,
   copyResult,
   currentText,
   downloadResult,
   rejectAllEdits,
   runStructure,
-  saveResult,
   toggleEdit,
   workspace,
 } from '@/stores/workspace'
@@ -126,15 +124,6 @@ function setTab(tab: 'edits' | 'note'): void {
         <button type="button" class="icon-btn" title="Скачать результат" @click="downloadResult">
           <AppIcon name="download" :size="16" />
         </button>
-        <button
-          type="button"
-          class="icon-btn"
-          title="Сохранить в историю"
-          :disabled="workspace.saving || Boolean(savedId)"
-          @click="saveResult"
-        >
-          <AppIcon name="save" :size="16" />
-        </button>
       </div>
     </header>
 
@@ -217,8 +206,8 @@ function setTab(tab: 'edits' | 'note'): void {
           <li>
             <span class="feature-icon feature-icon--amber"><AppIcon name="download" :size="15" /></span>
             <div>
-              <strong>Экспорт и история</strong>
-              <span>Скачивание в .md, .txt и сохранение в архив</span>
+              <strong>Экспорт результата</strong>
+              <span>Скачивание в .md, .txt и копирование текста</span>
             </div>
           </li>
         </ul>
@@ -284,7 +273,7 @@ function setTab(tab: 'edits' | 'note'): void {
                 <span v-for="item in typeStats" :key="item.key" class="type-chip" :class="`type-chip--${item.key}`">
                   {{ item.value }} · {{ item.label }}
                 </span>
-                <span v-if="!typeStats.length && !check.restored" class="chip chip--green">
+                <span v-if="!typeStats.length" class="chip chip--green">
                   <AppIcon name="check" :size="13" />
                   Чистый текст
                 </span>
@@ -315,7 +304,7 @@ function setTab(tab: 'edits' | 'note'): void {
             />
           </div>
 
-          <div v-else-if="!check.restored" class="clean-state">
+          <div v-else class="clean-state">
             <span class="clean-icon"><AppIcon name="check" :size="22" :stroke-width="2.2" /></span>
             <div>
               <strong>Ошибок не найдено</strong>
@@ -342,15 +331,6 @@ function setTab(tab: 'edits' | 'note'): void {
           </section>
 
           <div class="bottom-actions">
-            <button
-              type="button"
-              class="btn btn--secondary"
-              :disabled="workspace.saving || Boolean(savedId)"
-              @click="saveResult"
-            >
-              <AppIcon name="save" :size="16" />
-              {{ savedId ? 'Сохранено в историю' : 'Сохранить в историю' }}
-            </button>
             <button type="button" class="btn btn--soft" @click="runStructure">
               <AppIcon name="sparkles" :size="16" />
               {{ note ? 'Пересобрать конспект' : 'Собрать конспект' }}

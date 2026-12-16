@@ -5,12 +5,10 @@ import { useToast } from '@/composables/useToast'
 import type {
   CheckDepth,
   CheckResult,
-  DocumentDetail,
   EngineMode,
   NoteStyle,
   StructureResult,
 } from '@/types'
-import { restoreCheck, restoreNote } from '@/utils/history'
 import { withMarkdownTitle } from '@/utils/markdown'
 import { applyEdits, downloadText, safeFilename } from '@/utils/text'
 
@@ -44,30 +42,23 @@ export const workspace = reactive({
   stage: '',
   progress: 0,
   elapsed: 0,
-  saved: { edits: null as number | null, note: null as number | null },
-  saving: false,
   noteSource: '',
 })
 
 let timer: ProgressTimer = null
 let revision = 0
 
-export const savedId = computed(() => workspace.saved[workspace.activeTab])
 export const activeResult = computed(() =>
   workspace.activeTab === 'note' ? workspace.note : workspace.check,
 )
 
 // При смене черновика не применяем ответы на предыдущий запрос.
 watch(() => workspace.text, resetResults, { flush: 'sync' })
-watch(() => workspace.title, () => { workspace.saved.edits = null }, { flush: 'sync' })
-watch(() => workspace.note?.title, () => { workspace.saved.note = null }, { flush: 'sync' })
 
 export const currentText = computed(() => {
   if (!workspace.check) return workspace.text
   return applyEdits(workspace.check.original, workspace.check.edits, workspace.accepted)
 })
-
-watch(currentText, () => { workspace.saved.edits = null }, { flush: 'sync' })
 
 export const hasResult = computed(() => Boolean(workspace.check || workspace.note))
 
@@ -141,7 +132,6 @@ export async function runCheck(): Promise<void> {
     if (request !== revision) return
     workspace.check = result
     workspace.note = null
-    workspace.saved = { edits: null, note: null }
     workspace.accepted = new Set(result.edits.map((edit) => edit.id))
     workspace.activeTab = 'edits'
     if (result.counts.total === 0) {
@@ -175,9 +165,8 @@ export async function runStructure(): Promise<void> {
     if (request !== revision) return
     workspace.noteSource = source
     workspace.note = result
-    workspace.saved.note = null
     workspace.activeTab = 'note'
-    toast().success('Конспект готов', `«${result.title}» — проверьте и сохраните результат.`)
+    toast().success('Конспект готов', `«${result.title}» — проверьте и скачайте результат.`)
   } catch (error) {
     if (request !== revision) return
     toast().error('Не удалось собрать конспект', errorMessage(error))
@@ -208,7 +197,6 @@ export async function runAll(): Promise<void> {
   if (request !== revision) return
   workspace.check = check
   workspace.note = null
-  workspace.saved = { edits: null, note: null }
   workspace.accepted = new Set(check.edits.map((edit) => edit.id))
   workspace.activeTab = 'edits'
   workspace.progress = Math.max(workspace.progress, 50)
@@ -278,80 +266,12 @@ export function resetResults(): void {
   workspace.check = null
   workspace.note = null
   workspace.accepted = new Set()
-  workspace.saved = { edits: null, note: null }
   workspace.activeTab = 'edits'
 }
 
 export function setText(text: string): void {
   workspace.text = text
   resetResults()
-}
-
-export function loadDocument(document: DocumentDetail): void {
-  resetResults()
-  workspace.title = ''
-  if (document.kind === 'note') {
-    workspace.text = document.source_text
-    workspace.check = null
-    workspace.note = restoreNote(document)
-    workspace.noteSource = document.source_text
-    workspace.accepted = new Set()
-    workspace.activeTab = 'note'
-    workspace.saved[workspace.activeTab] = document.id
-  } else {
-    workspace.text = document.result_text
-    workspace.title = document.title
-    workspace.check = restoreCheck(document)
-    workspace.note = null
-    workspace.accepted = new Set()
-    workspace.activeTab = 'edits'
-    workspace.saved[workspace.activeTab] = document.id
-  }
-}
-
-export async function saveResult(): Promise<void> {
-  if (!workspace.check && !workspace.note) {
-    toast().info('Пока нечего сохранять', 'Сначала проверьте текст или соберите конспект.')
-    return
-  }
-
-  if (workspace.saving || savedId.value) return
-  const tab = workspace.activeTab
-  const isNote = tab === 'note'
-  const resultText = isNote ? noteMarkdown.value : currentText.value
-  const fallbackDate = new Intl.DateTimeFormat('ru-RU', {
-    day: 'numeric',
-    month: 'long',
-    hour: '2-digit',
-    minute: '2-digit',
-  }).format(new Date())
-  const title = isNote
-    ? workspace.note?.title.trim() || 'Конспект'
-    : workspace.title.trim() || `Проверенный текст — ${fallbackDate}`
-  const engineSource = activeResult.value
-  const engine = engineSource
-    ? `${engineSource.engine}${engineSource.model ? `:${engineSource.model}` : ''}`
-    : null
-
-  workspace.saving = true
-  try {
-    const saved = await api.saveDocument({
-      title,
-      source_text: isNote ? workspace.noteSource : workspace.text,
-      result_text: resultText,
-      kind: isNote ? 'note' : 'check',
-      engine,
-    })
-    const unchanged = isNote
-      ? workspace.note === engineSource && resultText === noteMarkdown.value
-      : workspace.check === engineSource && resultText === currentText.value
-    if (unchanged) workspace.saved[tab] = saved.id
-    toast().success('Сохранено в историю', `Документ «${title}» добавлен в историю.`)
-  } catch (error) {
-    toast().error('Не удалось сохранить', errorMessage(error))
-  } finally {
-    workspace.saving = false
-  }
 }
 
 export function downloadResult(): void {

@@ -8,7 +8,7 @@ flowchart LR
     V -->|/api/v1/check| API[FastAPI маршруты]
     V -->|/api/v1/structure| API
     E[Внешний клиент] -->|/api/v1/compose| API
-    V -->|/api/v1/documents| API
+    E -->|/api/v1/documents| API
     API --> P[processor.py - оркестрация]
     P --> C[corrector.py - локальные правки и diff]
     P --> S[structurer.py - локальный конспект]
@@ -16,7 +16,7 @@ flowchart LR
     API --> D[DocumentStore - SQLite]
     D --> DB[(data/consferbek.db)]
     O --> Q[Ollama API - localhost:11434]
-    V --> H[История и экспорт]
+    V --> H[Копирование и скачивание]
 ```
 
 ## Что за что отвечает
@@ -33,8 +33,7 @@ flowchart LR
 | Хранилище | `app/storage/documents.py` | SQLite, сохранение, список, открытие и удаление документов |
 | Настройки | `app/config/settings.py` | `.env`, модель, таймаут и путь к БД |
 | Рабочее место | `frontend/src/views/WorkspaceView.vue`, `frontend/src/stores/workspace.ts` | Редактор, режимы, запуск обработки, принятие правок |
-| Результаты | `frontend/src/components/ResultPanel.vue`, `NotePreview.vue` | Просмотр правок/конспекта, копирование, скачивание, сохранение |
-| История | `frontend/src/views/HistoryView.vue` | Поиск, фильтры, открытие и удаление сохранённых результатов |
+| Результаты | `frontend/src/components/ResultPanel.vue`, `NotePreview.vue` | Просмотр правок/конспекта, копирование и скачивание |
 | Клиент API | `frontend/src/api/client.ts` | HTTP-запросы и единая обработка ошибок |
 
 ## Границы и текущие ограничения
@@ -70,9 +69,7 @@ sequenceDiagram
     P-->>V: Markdown-конспект
     U->>V: Принять/отклонить правки
     Note over V: Для учёта изменений нужно обновить конспект
-    U->>V: Сохранить в историю
-    V->>A: POST /documents
-    Note over A: Запись в SQLite только по кнопке
+    U->>V: Скачать или скопировать результат
 ```
 
 `POST /compose` объединяет оба этапа для внешних клиентов. Интерфейс вызывает `/check` и `/structure` последовательно, чтобы сохранить результат проверки даже при ошибке оформления.
@@ -81,11 +78,11 @@ sequenceDiagram
 
 | Путь | Роль |
 |---|---|
-| `frontend/src/App.vue`, `main.ts`, `router/index.ts` | Корень приложения, маршруты редактора, истории и страницы о проекте |
+| `frontend/src/App.vue`, `main.ts`, `router/index.ts` | Корень приложения, маршруты редактора и страницы о проекте |
 | `frontend/src/stores/status.ts`, `components/ModelStatus.vue` | Проверка доступности API и модели |
 | `frontend/src/components/TextEditor.vue`, `EditCard.vue` | Ввод/импорт текста и принятие отдельных исправлений |
 | `frontend/src/components/MarkdownView.vue`, `utils/markdown.ts` | Отображение Markdown с экранированием исходного HTML |
-| `frontend/src/utils/history.ts`, `text.ts` | Восстановление сохранённых результатов, Unicode-позиции, экспорт |
+| `frontend/src/utils/text.ts` | Unicode-позиции, копирование и экспорт |
 | `frontend/src/components/AppHeader.vue`, `AppIcon.vue`, `ToastStack.vue`, `composables/useToast.ts` | Навигация, иконки и уведомления |
 | `frontend/src/assets/main.css`, `views/AboutView.vue` | Общие стили и информация о продукте |
 | `frontend/vite.config.ts`, `tsconfig*.json`, `eslint.config.ts` | Сборка, proxy API, TypeScript и линтер |
@@ -97,7 +94,7 @@ sequenceDiagram
 
 ## Что пока не входит в продукт
 
-- История хранит конечный текст, но не список решений по каждой правке. При открытии проверки доступен сохранённый результат; для нового списка правок нужна новая проверка.
+- История удалена из интерфейса. SQLite и маршруты `/documents` сохранены для доступа к ранее созданным записям через API.
 - Настройка `style` влияет на запрос к модели; локальное оформление использует единый набор правил.
 - Проверки ответа модели эвристические: они не гарантируют отсутствие смысловых ошибок. Текст требует просмотра пользователем.
 - Публичное развёртывание с авторизацией, распределённая БД и импорт новых форматов потребуют отдельной реализации.

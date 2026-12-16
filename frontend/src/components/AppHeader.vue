@@ -17,7 +17,6 @@ watch(
 
 const links = [
   { to: '/', label: 'Редактор', icon: 'pen' as const },
-  { to: '/history', label: 'История', icon: 'history' as const },
   { to: '/about', label: 'О проекте', icon: 'book' as const },
 ]
 </script>
