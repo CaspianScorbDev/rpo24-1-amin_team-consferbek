@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import re
 import time
 
 from app.schemas import (
@@ -15,7 +14,9 @@ from app.schemas import (
     StructureRequest,
     StructureResponse,
 )
+from app.services.correction_guard import valid_correction
 from app.services.corrector import (
+    EDITABLE_WORDS,
     TextEdit,
     build_edits,
     local_correct,
@@ -23,6 +24,7 @@ from app.services.corrector import (
 )
 from app.services.ollama import OllamaError, ollama_service
 from app.services.structurer import local_structure, sanitize_markdown
+from app.services.text_protection import protect_text
 
 DEPTH_SCOPE = {
     "spelling": (
@@ -79,8 +81,15 @@ def _check_prompt(text: str, depth: str) -> str:
         "1. Сохрани все факты, имена, числа, термины и структуру абзацев.\n"
         "2. Не сокращай и не дополняй текст, не меняй порядок предложений.\n"
         "3. Верни только исправленный текст без заголовков-комментариев, "
-        "без markdown-разметки и без пояснений.\n\n"
-        f"Текст:\n\"\"\"\n{text}\n\"\"\""
+        "без markdown-разметки и без пояснений.\n"
+        "4. Метки ⟦CONSFER…⟧ обозначают защищённые фрагменты. "
+        "Скопируй каждую метку ровно один раз, в том же порядке и без изменений.\n"
+        "5. Не добавляй и не удаляй отрицания не/ни, числа и факты. "
+        "Не исправляй имена, термины и сокращения, если не уверен.\n"
+        "6. Различай -тся/-ться, Н/НН, Ь/Ъ, не/ни, тоже/то же, также/так же, "
+        "чтобы/что бы, зато/за то и в течение/в течении по контексту. "
+        "Правильный текст оставляй без изменений.\n\n"
+        f'Текст:\n"""\n{text}\n"""'
     )
 
 
@@ -111,25 +120,14 @@ def _structure_prompt(text: str, style: str, title: str | None) -> str:
         "- Не добавляй определения, примеры, выводы и оценки, которых нет в черновике.\n"
         "- Не расширяй материал: лучше короче и точнее, чем длиннее и с домыслами.\n"
         "- Не используй таблицы, картинки и код. Не оборачивай ответ в ```.\n\n"
-        f"Черновик:\n\"\"\"\n{text}\n\"\"\""
+        f'Черновик:\n"""\n{text}\n"""'
     )
 
 
-def _words(text: str) -> list[str]:
-    return re.findall(r"[А-Яа-яЁёA-Za-z0-9]+", text.lower())
-
-
-def _valid_correction(original: str, corrected: str, depth: str) -> bool:
-    if not corrected.strip():
-        return False
-    ratio = len(corrected) / max(1, len(original))
-    if ratio < 0.55 or ratio > 1.65:
-        return False
-    source_words = set(_words(original))
-    if not source_words:
-        return True
-    kept = len(source_words & set(_words(corrected))) / len(source_words)
-    return kept >= (0.4 if depth == "style" else 0.6)
+def _valid_correction(
+    original: str, corrected: str, depth: str, terms: list[str] | tuple[str, ...] = ()
+) -> bool:
+    return valid_correction(original, corrected, depth, terms)
 
 
 def _valid_markdown(source: str, markdown: str, style: str) -> bool:
@@ -167,7 +165,7 @@ def _to_edit_out(edit: TextEdit) -> EditOut:
 
 def _summary(counts: EditCounts) -> str:
     if counts.total == 0:
-        return "Ошибок не найдено — текст выглядит аккуратно."
+        return "Правок не предложено. Проверьте текст самостоятельно."
     details: list[str] = []
     if counts.spelling:
         details.append(f"орфография — {counts.spelling}")
@@ -192,6 +190,8 @@ async def check_text(request: CheckRequest) -> CheckResponse:
     started = time.perf_counter()
     warnings: list[str] = []
     original = request.text
+    baseline = local_correct(original, request.depth, request.protected_terms)
+    protected = protect_text(baseline, request.protected_terms, EDITABLE_WORDS)
     corrected = ""
     engine = "local"
     model: str | None = None
@@ -205,18 +205,29 @@ async def check_text(request: CheckRequest) -> CheckResponse:
             raw, model = await ollama_service.chat(
                 [
                     {"role": "system", "content": SYSTEM_CORRECTOR},
-                    {"role": "user", "content": _check_prompt(original, request.depth)},
+                    {
+                        "role": "user",
+                        "content": _check_prompt(protected.masked, request.depth),
+                    },
                 ],
                 temperature=0.1 if request.depth != "style" else 0.25,
                 num_predict=4096,
             )
-            candidate = sanitize_model_text(raw)
-            if _valid_correction(original, candidate, request.depth):
+            try:
+                candidate = protected.restore(sanitize_model_text(raw))
+                candidate = local_correct(
+                    candidate, request.depth, request.protected_terms
+                )
+            except ValueError:
+                candidate = ""
+            if _valid_correction(
+                original, candidate, request.depth, request.protected_terms
+            ):
                 corrected = candidate
                 engine = "llm"
             else:
                 warnings.append(
-                    "Ответ модели оказался неполным или слишком вольным — "
+                    "Ответ модели нарушил ограничения проверки текста — "
                     "применён встроенный локальный движок."
                 )
         except OllamaError as exc:
@@ -226,7 +237,7 @@ async def check_text(request: CheckRequest) -> CheckResponse:
             )
 
     if not corrected:
-        corrected = local_correct(original, request.depth)
+        corrected = baseline
         if request.depth == "style" and engine == "local":
             warnings.append(
                 "Глубокая стилистическая правка доступна при запущенной Ollama с моделью Qwen3."
@@ -268,7 +279,12 @@ async def structure_text(request: StructureRequest) -> StructureResponse:
             raw, model = await ollama_service.chat(
                 [
                     {"role": "system", "content": SYSTEM_EDITOR},
-                    {"role": "user", "content": _structure_prompt(source, request.style, request.title)},
+                    {
+                        "role": "user",
+                        "content": _structure_prompt(
+                            source, request.style, request.title
+                        ),
+                    },
                 ],
                 temperature=0.3,
                 num_predict=4096,
@@ -306,7 +322,14 @@ async def structure_text(request: StructureRequest) -> StructureResponse:
 
 
 async def compose_text(request: ComposeRequest) -> ComposeResponse:
-    check = await check_text(CheckRequest(text=request.text, mode=request.mode, depth=request.depth))
+    check = await check_text(
+        CheckRequest(
+            text=request.text,
+            mode=request.mode,
+            depth=request.depth,
+            protected_terms=request.protected_terms,
+        )
+    )
     structure = await structure_text(
         StructureRequest(
             text=check.corrected,

@@ -87,6 +87,7 @@ export interface CheckPayload {
   text: string
   mode: EngineMode
   depth: CheckDepth
+  protected_terms?: string[]
 }
 
 export interface StructurePayload {

@@ -1,8 +1,8 @@
 from __future__ import annotations
 
-from typing import Literal
+from typing import Annotated, Literal
 
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, StringConstraints, field_validator
 
 MAX_TEXT_LENGTH = 10_000
 
@@ -27,6 +27,11 @@ class TextRequest(BaseModel):
 
 class CheckRequest(TextRequest):
     depth: CheckDepth = "punctuation"
+    protected_terms: list[
+        Annotated[
+            str, StringConstraints(strip_whitespace=True, min_length=1, max_length=80)
+        ]
+    ] = Field(default_factory=list, max_length=100)
 
 
 class StructureRequest(TextRequest):

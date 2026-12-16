@@ -275,7 +275,7 @@ function setTab(tab: 'edits' | 'note'): void {
                 </span>
                 <span v-if="!typeStats.length" class="chip chip--green">
                   <AppIcon name="check" :size="13" />
-                  Чистый текст
+                  Без предложенных правок
                 </span>
               </div>
             </div>
@@ -307,8 +307,8 @@ function setTab(tab: 'edits' | 'note'): void {
           <div v-else class="clean-state">
             <span class="clean-icon"><AppIcon name="check" :size="22" :stroke-width="2.2" /></span>
             <div>
-              <strong>Ошибок не найдено</strong>
-              <p>Текст выглядит аккуратно. Можно сразу собирать конспект.</p>
+              <strong>Правок не предложено</strong>
+              <p>Проверьте текст самостоятельно. Можно собрать конспект.</p>
             </div>
           </div>
 

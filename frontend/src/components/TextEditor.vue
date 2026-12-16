@@ -224,6 +224,17 @@ function insertDemo(): void {
       </label>
 
       <label class="option-block option-block--wide">
+        <span class="field-label">Не исправлять эти слова <span class="optional">— необязательно</span></span>
+        <input
+          v-model="workspace.terms"
+          class="input"
+          type="text"
+          maxlength="8099"
+          placeholder="Имена и термины через запятую, например: Чюрлёнис, FastAPI"
+        />
+      </label>
+
+      <label class="option-block option-block--wide">
         <span class="field-label">Заголовок конспекта <span class="optional">— необязательно</span></span>
         <input
           v-model="workspace.title"

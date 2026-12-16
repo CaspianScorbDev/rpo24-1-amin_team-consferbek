@@ -12,8 +12,11 @@ import difflib
 import re
 from dataclasses import dataclass
 
+from app.services.spelling_rules import EXTRA_TYPOS, FORMS, contextual_spelling
+from app.services.text_protection import protect_text
+
 TOKEN_RE = re.compile(r"\w+|[^\w\s]|\s+", re.UNICODE)
-WORD_RE = re.compile(r"[А-Яа-яЁё]+", re.UNICODE)
+WORD_RE = re.compile(r"[А-Яа-яЁёA-Za-z]+", re.UNICODE)
 
 # Частые опечатки в русских словах (ключи — только строчные буквы).
 TYPO_MAP: dict[str, str] = {
@@ -169,6 +172,34 @@ TYPO_MAP: dict[str, str] = {
     "пунктационный": "пунктуационный",
 }
 
+TYPO_MAP.update(EXTRA_TYPOS)
+TYPO_MAP.update(FORMS)
+EDITABLE_WORDS = set(TYPO_MAP) | set(TYPO_MAP.values())
+LATIN_LOOKALIKES = str.maketrans(
+    {
+        "a": "а",
+        "c": "с",
+        "e": "е",
+        "o": "о",
+        "p": "р",
+        "x": "х",
+        "y": "у",
+        "A": "А",
+        "B": "В",
+        "C": "С",
+        "E": "Е",
+        "H": "Н",
+        "K": "К",
+        "M": "М",
+        "O": "О",
+        "P": "Р",
+        "T": "Т",
+        "X": "Х",
+        "Y": "У",
+    }
+)
+KEYBOARD = str.maketrans("qwertyuiopasdfghjklzxcvbnm", "йцукенгшщзфывапролдячсмить")
+
 # Устойчивые словосочетания, которые часто пишут слитно.
 PHRASE_MAP: dict[str, str] = {
     "вообщем": "в общем",
@@ -177,7 +208,6 @@ PHRASE_MAP: dict[str, str] = {
     "всмысле": "в смысле",
     "вродебы": "вроде бы",
     "какбудто": "как будто",
-    "где то": "где-то",
 }
 
 # Надёжные орфографические правила (жи/ши, ча/ща, чу/щу).
@@ -189,6 +219,8 @@ ORTHO_RULES: tuple[tuple[str, str], ...] = (
     ("чю", "чу"),
     ("щю", "щу"),
 )
+
+NEGATION_WORDS = {"не", "ни", "нет", "нельзя", "без", "никогда", "никто", "ничто"}
 
 PUNCTUATION_ONLY = re.compile(r"[^\w\s]", re.UNICODE)
 
@@ -229,6 +261,8 @@ def _match_case(source: str, replacement: str) -> str:
 
 
 def _fix_orthograms(word: str) -> str:
+    if word != word.lower():
+        return word
     lower = word.lower()
     for bad, good in ORTHO_RULES:
         if bad in lower:
@@ -239,6 +273,14 @@ def _fix_orthograms(word: str) -> str:
 def _apply_vocabulary(text: str) -> str:
     def word_repl(match: re.Match[str]) -> str:
         word = match.group(0)
+        if re.search(r"[А-Яа-яЁё]", word) and re.search(r"[A-Za-z]", word):
+            candidate = word.translate(LATIN_LOOKALIKES)
+            if candidate.lower() in EDITABLE_WORDS:
+                word = candidate
+        elif word.isascii():
+            candidate = word.lower().translate(KEYBOARD)
+            if candidate in EDITABLE_WORDS:
+                word = _match_case(word, candidate)
         fixed = TYPO_MAP.get(word.lower())
         if fixed and fixed != word.lower():
             return _match_case(word, fixed)
@@ -274,7 +316,7 @@ def _fix_spacing(text: str) -> str:
 def _fix_duplicate_words(text: str) -> str:
     return re.sub(
         r"\b([А-Яа-яЁёA-Za-z]{2,})([ \t]+)\1\b",
-        r"\1",
+        lambda match: match.group() if match[1].lower() in NEGATION_WORDS else match[1],
         text,
         flags=re.IGNORECASE,
     )
@@ -287,20 +329,20 @@ def _capitalize_sentences(text: str) -> str:
     return re.sub(r"(^|[.!?…]\s+|\n[ \t]*)([а-яё])", repl, text, flags=re.MULTILINE)
 
 
-def local_correct(text: str, depth: str = "punctuation") -> str:
-    """Возвращает исправленный текст без обращения к языковой модели."""
-
-    text = text.replace("\r\n", "\n")
-    if depth == "spelling":
-        text = _apply_vocabulary(text)
-        text = _fix_duplicate_words(text)
-        return _capitalize_sentences(text)
-
-    text = _apply_vocabulary(text)
-    text = _fix_spacing(text)
-    text = _fix_duplicate_words(text)
-    text = _capitalize_sentences(text)
-    return text
+def local_correct(
+    text: str,
+    depth: str = "punctuation",
+    protected_terms: list[str] | tuple[str, ...] = (),
+) -> str:
+    """Исправляет только прозу; позиции правок строятся после восстановления фрагментов."""
+    protected = protect_text(text, protected_terms, EDITABLE_WORDS)
+    result = contextual_spelling(_apply_vocabulary(protected.masked))
+    if depth != "spelling":
+        result = _fix_spacing(result)
+    result = _capitalize_sentences(result)
+    if depth == "style":
+        result = _fix_duplicate_words(result)
+    return protected.restore(result)
 
 
 def _token_offsets(tokens: list[str]) -> list[int]:
@@ -325,6 +367,18 @@ def _classify(old: str, new: str) -> str:
     if old_stripped.lower() == new_stripped.lower():
         return "case"
 
+    if " ".join(old_stripped.split()) == " ".join(new_stripped.split()):
+        return "spacing"
+    if (
+        re.fullmatch(r"[A-Za-z]+", old_stripped)
+        and new_stripped.lower() in EDITABLE_WORDS
+    ):
+        return "spelling"
+    if re.sub(r"[\s-]+", "", old_stripped).lower() == re.sub(
+        r"[\s-]+", "", new_stripped
+    ).lower() and re.search(r"[А-Яа-яЁё]", old_stripped):
+        return "spelling"
+
     old_letters = re.sub(r"[\W_]+", "", old_stripped).lower()
     new_letters = re.sub(r"[\W_]+", "", new_stripped).lower()
     old_punct = PUNCTUATION_ONLY.sub("", old_stripped)
@@ -337,7 +391,9 @@ def _classify(old: str, new: str) -> str:
     if old_punct == new_punct:
         ratio = difflib.SequenceMatcher(None, old_letters, new_letters).ratio()
         return "spelling" if ratio >= 0.45 else "wording"
-    ratio = difflib.SequenceMatcher(None, old_stripped.lower(), new_stripped.lower()).ratio()
+    ratio = difflib.SequenceMatcher(
+        None, old_stripped.lower(), new_stripped.lower()
+    ).ratio()
     return "spelling" if ratio >= 0.6 else "wording"
 
 
@@ -351,7 +407,9 @@ def build_edits(original: str, corrected: str) -> list[TextEdit]:
     new_tokens = TOKEN_RE.findall(corrected)
     old_offsets = _token_offsets(old_tokens)
     # На длинных повторяющихся фрагментах перебор совпадений блокирует API.
-    matcher = difflib.SequenceMatcher(None, old_tokens, new_tokens, autojunk=len(old_tokens) > 1000)
+    matcher = difflib.SequenceMatcher(
+        None, old_tokens, new_tokens, autojunk=len(old_tokens) > 1000
+    )
 
     blocks: list[list[int]] = []
     for tag, i1, i2, j1, j2 in matcher.get_opcodes():
@@ -365,7 +423,7 @@ def build_edits(original: str, corrected: str) -> list[TextEdit]:
             adjacent = i1 == pi2 and j1 == pj2
             short_gap = (i1 - pi2) <= 2 and (j1 - pj2) <= 2
             if adjacent or (same_gap and short_gap):
-                candidate_old = original[old_offsets[pi1]:old_offsets[i2]]
+                candidate_old = original[old_offsets[pi1] : old_offsets[i2]]
                 candidate_new = "".join(new_tokens[pj1:j2])
                 if len(candidate_old) <= 120 and len(candidate_new) <= 120:
                     blocks[-1] = [pi1, i2, pj1, j2]
@@ -382,6 +440,17 @@ def build_edits(original: str, corrected: str) -> list[TextEdit]:
             continue
         kind = _classify(old, new)
         label, reason = EDIT_META.get(kind, EDIT_META["wording"])
+        if kind == "spelling":
+            if re.search(r"ть?ся$", old.strip(), re.IGNORECASE) or re.search(
+                r"ть?ся$", new.strip(), re.IGNORECASE
+            ):
+                reason = "Уточнена форма глагола: инфинитив -ться или третье лицо -тся."
+            elif (
+                re.sub(r"[\s-]+", "", old).lower() == re.sub(r"[\s-]+", "", new).lower()
+            ):
+                reason = "Проверено слитное, раздельное или дефисное написание."
+            elif old.strip().lower() in TYPO_MAP:
+                reason = "Исправлена словарная опечатка с учётом формы слова."
         edits.append(
             TextEdit(
                 id=index,
@@ -397,7 +466,9 @@ def build_edits(original: str, corrected: str) -> list[TextEdit]:
     return edits
 
 
-def apply_edits(original: str, edits: list[TextEdit], accepted_ids: set[int] | None = None) -> str:
+def apply_edits(
+    original: str, edits: list[TextEdit], accepted_ids: set[int] | None = None
+) -> str:
     """Применяет выбранные правки к исходному тексту."""
 
     chosen = [e for e in edits if accepted_ids is None or e.id in accepted_ids]
@@ -407,7 +478,7 @@ def apply_edits(original: str, edits: list[TextEdit], accepted_ids: set[int] | N
     for edit in chosen:
         if edit.start < cursor:
             continue
-        result.append(original[cursor:edit.start])
+        result.append(original[cursor : edit.start])
         result.append(edit.replacement)
         cursor = edit.end
     result.append(original[cursor:])
