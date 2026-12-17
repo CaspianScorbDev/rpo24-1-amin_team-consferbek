@@ -106,9 +106,9 @@ class StatusResponse(BaseModel):
 class DocumentCreate(BaseModel):
     title: str = Field(min_length=1, max_length=160)
     source_text: str = Field(default="", max_length=MAX_TEXT_LENGTH * 2)
-    result_text: str = Field(min_length=1)
+    result_text: str = Field(min_length=1, max_length=MAX_TEXT_LENGTH * 20)
     kind: DocumentKind = "note"
-    engine: str | None = None
+    engine: str | None = Field(default=None, max_length=64)
 
     @field_validator("title", "result_text")
     @classmethod

@@ -21,6 +21,39 @@ from tools.benchmark_spelling import edit_scores
 
 
 class SpellingTests(unittest.TestCase):
+    def test_cow_typo_is_spelling_not_only_case(self):
+        cases = [
+            ("карова", "Корова"),
+            ("Карова", "Корова"),
+            ("КАРОВА", "КОРОВА"),
+            ("На лугу пасётся карова.", "На лугу пасётся корова."),
+            ("У каровы есть телёнок.", "У коровы есть телёнок."),
+            ("Дали карове сено.", "Дали корове сено."),
+            ("Мы видели карову.", "Мы видели корову."),
+            ("Мы наблюдаем за каровой.", "Мы наблюдаем за коровой."),
+            ("Каровы стоят рядом с каровами.", "Коровы стоят рядом с коровами."),
+            ("В стаде нет каров.", "В стаде нет коров."),
+        ]
+        for depth in ("spelling", "punctuation", "style"):
+            for source, expected in cases:
+                with self.subTest(source=source, depth=depth):
+                    actual = local_correct(source, depth)
+                    self.assertEqual(actual, expected)
+                    edits = build_edits(source, actual)
+                    self.assertTrue(edits)
+                    self.assertTrue(all(edit.type == "spelling" for edit in edits))
+                    self.assertEqual(apply_edits(source, edits), expected)
+                    self.assertTrue(_valid_correction(source, actual, depth))
+
+    def test_cow_correct_spelling_and_protected_surname(self):
+        self.assertEqual(
+            local_correct("На лугу пасётся корова."), "На лугу пасётся корова."
+        )
+        self.assertEqual(
+            local_correct("Фамилия Карова.", protected_terms=["Карова"]),
+            "Фамилия Карова.",
+        )
+
     def test_annotated_educational_corpus(self):
         corpus = Path(__file__).parent / "fixtures/spelling_corpus.json"
         for case in json.loads(corpus.read_text(encoding="utf-8"))["cases"]:
@@ -193,6 +226,27 @@ class SpellingTests(unittest.TestCase):
 
 
 class ModelSafetyTests(unittest.IsolatedAsyncioTestCase):
+    async def test_cow_typo_is_corrected_before_model_request(self):
+        async def echo(messages, **kwargs):
+            self.assertIn('Текст:\n"""\nКорова\n"""', messages[-1]["content"])
+            return "Корова", "qwen3:8b"
+
+        with (
+            patch.object(
+                ollama_service,
+                "status",
+                AsyncMock(return_value=SimpleNamespace(available=True)),
+            ),
+            patch.object(ollama_service, "chat", side_effect=echo),
+        ):
+            result = await check_text(
+                CheckRequest(text="карова", mode="llm", depth="spelling")
+            )
+        self.assertEqual(result.corrected, "Корова")
+        self.assertEqual(result.engine, "llm")
+        self.assertEqual(result.counts.spelling, 1)
+        self.assertEqual(result.counts.case, 0)
+
     async def test_model_cannot_override_numbers_or_negation(self):
         for source, candidate in [
             ("Курс длится 10 недель.", "Курс длится 100 недель."),
