@@ -207,6 +207,7 @@ export async function runAll(): Promise<void> {
   if (request !== revision) return
   workspace.check = check
   workspace.note = null
+  workspace.noteSource = ''
   workspace.accepted = new Set(check.edits.map((edit) => edit.id))
   workspace.activeTab = 'edits'
   workspace.progress = Math.max(workspace.progress, 50)
